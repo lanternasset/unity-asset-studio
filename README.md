@@ -70,6 +70,7 @@ Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints 
 | Feature | Notes |
 |---|---|
 | **APK direct extraction** | Detects Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic packages (Unreal `.pak` recognised, not unpacked), from an installed app or an on-disk APK |
+| **Meshes** | `Mesh` → `.obj` (vertices / UVs / normals / per-submesh faces), optional and off by default because decompressing `m_CompressedMesh` is slow |
 | **Text & fonts** | `TextAsset` → `文本/` (extension picked from content: json / xml / csv / txt / png / bytes), `Font` → `字体/` as real `.ttf` / `.otf` |
 | **Bundle containers** | Picking a `.xapk` / `.apks` / `.aab` unpacks its inner `base.apk`, `split_*.apk` and `.obb` and scans them together; OBB contents included |
 | **Texture decoding** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch in native C, 90–150× faster than pure Python |

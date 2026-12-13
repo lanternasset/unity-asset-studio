@@ -4,6 +4,25 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.3] — 2026-12-14 · beta
+
+Mesh → OBJ. The one asset class the desktop tools always had and this one did not.
+
+### Mesh
+- `模型/` gets a `.obj` per mesh, written through UnityPy's own exporter (`Mesh.export("obj")`) — the same path that produces vertices, UVs, normals and per-submesh faces with `f v/vt/vn`
+- optional and **off by default**: meshes are the slowest thing in the pipeline (`MeshHandler.process()` has to decompress `m_CompressedMesh`), so it does not silently make every export three times slower
+- a mesh that exports to nothing is a skip, not a failure; an exception is logged with the mesh name and counted separately
+- `m_Name` + `path_id` in the filename, same convention as textures, so duplicates never collide
+
+### Honest limit
+I have no real Unity mesh on hand to verify geometry against — the tests below cover the branch (writes / skips / fails correctly) and the exporter itself is upstream code, but "the OBJ opens in Blender with correct winding" is not something this build can claim yet. First real-game report on that is what settles it.
+
+### Verified
+- `do_mesh=False` → nothing written, even when meshes are present
+- a mesh returning OBJ text → `模型/body_lod0_101.obj`, bytes intact including the face line
+- a mesh returning `False` → counted as skip
+- a mesh raising → counted as fail, name in the log, run continues
+
 ## [1.2.0-beta.2] — 2026-12-14 · beta
 
 Two gaps that decided whether a real store game could be opened at all, plus the asset class that outnumbers everything else.

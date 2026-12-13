@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.2"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.3"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4375,7 +4375,8 @@ def _apply_bundle_key(cfg):
         return "设置失败: %r" % (e,)
 
 
-def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc=True):
+def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc=True,
+                do_mesh=False):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4461,7 +4462,8 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
             _log("未发现 Unity 序列化文件, 跳过引擎内导出")
 
         if _boot_unitypy():
-            _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env, do_misc=do_misc)
+            _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env,
+                    do_misc=do_misc, do_mesh=do_mesh)
         if cnt["image"] or cnt["audio"] or cnt["video"]:
             _log("汇总: 直读媒体 图 %d / 音 %d / 视频 %d, 另有引擎内导出见上" %
                  (cnt["image"], cnt["audio"], cnt["video"]))
@@ -4851,7 +4853,8 @@ def _apply_speed(prof):
     return max(1, sj)
 
 
-def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None, do_misc=True):
+def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None, do_misc=True,
+            do_mesh=False):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -4871,6 +4874,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         if do_misc:
             dirs["TextAsset"] = os.path.join(out, "文本")
             dirs["Font"] = os.path.join(out, "字体")
+        if do_mesh:
+            dirs["Mesh"] = os.path.join(out, "模型")
         for d in dirs.values():
             os.makedirs(d, exist_ok=True)
         decode_tasks = []
@@ -4965,7 +4970,34 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 _tr = time.time()
                 data = o.read()
                 T_STAT["read"] += time.time() - _tr
-                if t == "TextAsset":
+                if t == "Mesh":
+                    try:
+                        txt = data.export("obj")
+                    except BaseException as e:
+                        with LOCK:
+                            STATE["fail"] += 1
+                        _log("模型导出失败 %s: %r" % (getattr(data, "m_Name", "?"), e))
+                        txt = None
+                    if not txt or txt is False:
+                        with LOCK:
+                            STATE["skip"] += 1
+                    else:
+                        nm = _safe_name(getattr(data, "m_Name", "") or "mesh")
+                        dst = os.path.join(dirs[t], "%s_%s.obj" % (nm, o.path_id))
+                        try:
+                            if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                                with LOCK:
+                                    STATE["skip"] += 1
+                            else:
+                                with open(dst, "w", encoding="utf-8", newline="\r\n") as f:
+                                    f.write(txt)
+                                with LOCK:
+                                    STATE["ok"] += 1
+                        except BaseException as e:
+                            with LOCK:
+                                STATE["fail"] += 1
+                            _log("模型写盘失败 %s: %r" % (nm, e))
+                elif t == "TextAsset":
                     raw = _text_asset_bytes(data)
                     if not raw:
                         with LOCK:
@@ -6650,7 +6682,8 @@ class Handler(BaseHTTPRequestHandler):
             do_decode = bool(cfg.get("decode", True))
             do_generic = bool(cfg.get("generic", True))
             do_misc = bool(cfg.get("misc", True))
-            if not (do_tex or do_sprite or do_audio or do_generic or do_misc):
+            do_mesh = bool(cfg.get("mesh", False))
+            if not (do_tex or do_sprite or do_audio or do_generic or do_misc or do_mesh):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
             with LOCK:
@@ -6660,7 +6693,8 @@ class Handler(BaseHTTPRequestHandler):
                     "out_dir": out, "cfg": cfg, "mode": "apk", "scan_items": []})
             PAUSE_EVT.set()
             threading.Thread(target=_apk_worker,
-                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc),
+                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc,
+                                   do_mesh),
                              daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
@@ -6684,6 +6718,7 @@ class Handler(BaseHTTPRequestHandler):
         do_audio = bool(cfg.get("audio", EXPORT_AUDIO))
         do_decode = bool(cfg.get("adecode", AUDIO_DECODE))
         do_misc = bool(cfg.get("misc", True))
+        do_mesh = bool(cfg.get("mesh", False))
         resume_flag = bool(cfg.get("resume", True))
         speed = str(cfg.get("speed") or "normal")
         if speed not in SPEED_PROFILES:
@@ -6700,7 +6735,7 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_worker,
                          args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         kwargs={"do_misc": do_misc}, daemon=True).start()
+                         kwargs={"do_misc": do_misc, "do_mesh": do_mesh}, daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 

@@ -175,6 +175,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-misc" checked> 文本 TextAsset / 字体 Font</label>
+    <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（OBJ，较慢）</label>
   </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
@@ -220,6 +221,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="misc" checked> 文本 TextAsset / 字体 Font</label>
+    <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（OBJ，较慢）</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -420,7 +422,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.2';
+var APP_VER = '1.2.0-beta.3';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1039,6 +1041,7 @@ async function run(){
     audio: document.getElementById('audio').checked,
     adecode: document.getElementById('adecode').checked,
     misc: document.getElementById('misc').checked,
+    mesh: document.getElementById('mesh').checked,
     speed: SPEED,
     resume: true
   };
@@ -1559,6 +1562,7 @@ async function apkStart(){
     decode: document.getElementById('a-decode').checked,
     generic: document.getElementById('a-generic').checked,
     misc: document.getElementById('a-misc').checked,
+    mesh: document.getElementById('a-mesh').checked,
     bundle_key: (document.getElementById('a-key') || {}).value || '',
     speed: SPEED
   };
@@ -1989,6 +1993,7 @@ setInterval(async ()=>{
  "· 待转译": "· pending",
  "·音频": "· audio",
  "文本 TextAsset / 字体 Font": "TextAsset / Font",
+ "模型 Mesh（OBJ，较慢）": "Mesh → OBJ (slower)",
  "Godot 提取中…": "Extracting Godot…",
  "Cocos 图集切帧中…": "Cutting Cocos atlas…",
  "Ren'Py · 解析归档索引…": "Ren'Py · reading archive index…",
