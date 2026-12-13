@@ -1,0 +1,155 @@
+# Unity Asset Studio
+
+**One APK. Every texture, sprite and sound inside a Unity / Godot / RPG Maker game — pulled out on your phone. No root, no PC, no Termux.**
+
+**English** | [简体中文](README.zh-CN.md)
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+
+![Overview](docs/screenshots/00-overview.png)
+
+---
+
+## Download
+
+**Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
+
+`UnityAssetStudio-1.0.0.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+
+First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
+
+## Why a whole runtime in an APK
+
+The desktop tools (AssetStudio, UABE) are fine — they just want the game package on a computer first, usually 2 GB and up. The phone options used to be root + Magisk, or a pile of scripts in Termux with `pkg install clang` and a 15-minute native build.
+
+So the interpreter ships with the app:
+
+```
+┌─ APK · 64 MB · arm64-v8a ──────────────────────────────┐
+│  WebView UI                6 tabs · 中文 / English      │
+│  assets/runtime.zip  →  files/pyroot                   │
+│      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
+│  lib/arm64-v8a/libpy314.so          the interpreter    │
+│  lib/arm64-v8a/libffmpeg.so         video / audio      │
+│  lib/arm64-v8a/libvgmstream_cli.so  FSB5 → WAV         │
+│  lib/arm64-v8a/libtexdec.so         NDK C, textures    │
+└────────────────────────────────────────────────────────┘
+              ↓ exec + HTTP 127.0.0.1:18080
+```
+
+The interpreter is **not** embedded with `Py_Initialize` — that crashes on device every time. The app `exec`s `libpy314.so` as a real process. Android's W^X policy only locks writable `app_data_file`; the read-only install directory is still executable, so the interpreter runs straight out of `/data/app/`.
+
+Pick a package → the engine is detected → only the needed data is unpacked into a temp dir → the normal export pipeline runs → output lands in `/storage/emulated/0/<task>/` and shows up in the asset browser. No full unpack: fast, and it doesn't eat your storage.
+
+## Origin story
+
+This began as a Python script that ran inside Termux: `pkg install clang`, compile a texture decoder on the phone, wait, then watch it chew through a 4.7k-asset game for thirty minutes. It worked, and it was miserable.
+
+The decoder core got rewritten in C, vgmstream went behind a thread pool, and the same job dropped to 618 s. Still Termux in the background — `SIGSTOP`ped every ten seconds by the freezer, and a fresh `ModuleNotFoundError` every time a dependency moved.
+
+So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 64 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
+
+Same game: 30 min → 618 s → 93 s. It isn't a script anymore.
+
+## Numbers
+
+| Run | Time | Assets |
+|---|---|---|
+| First Termux version (pure-Python decode) | 30+ min | — |
+| Termux, tuned (native core + thread pools) | 618.3 s | 4,698 |
+| **Embedded, speed = fast** | **93.4 s** | **4,702** |
+
+Per-texture decode, single 1024×1024: **ASTC 7.0 s → 0.077 s (90×)**, **PVRTC 7.1 s → 0.047 s (150×)**, courtesy of the C core.
+
+Honest caveat: the 93.4 s run reused an existing output folder and took the "skip what already exists" path — a clean cold run is slower.
+
+## Features
+
+| Feature | Notes |
+|---|---|
+| **APK direct extraction** | Detects Unity / Godot / RPG Maker / generic packages, from an installed app or an on-disk APK |
+| **Texture decoding** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch in native C, 90–150× faster than pure Python |
+| **Container formats** | PKM / PVR / KTX2 (Basis UASTC) |
+| **Audio** | AudioClips dumped as-is; FSB5 containers decoded to WAV through vgmstream |
+| **Speed presets** | Fast / normal / small — sets PNG compression, PNG save threads and audio threads, and says what each one costs (fast: 20–50 % bigger PNGs for ~1.8–2.5× speed) |
+| **Texture replacement** | Scan the texture list, point at a new PNG, repackage — the original APK is never touched |
+| **RPG Maker decryption** | Finds `encryptionKey` in `System.json` automatically, three fallback strategies |
+| **Sprite sheet → video** | FFmpeg compositing, optional audio track |
+| **Asset browser** | Pinch-zoom lightbox, audio player, type filters, filename search |
+| **Resumable runs** | Interrupted? Existing outputs are skipped by name without decoding, so a re-run takes seconds |
+| **Self-check** | 11 checks: interpreter, Pillow round-trip, UnityPy, native decoder (with a real BC1 block), dlopen of the three big libs, ffmpeg run + real encode, vgmstream, output dir |
+
+## Screenshots
+
+| Home | Asset browser |
+|---|---|
+| ![](docs/screenshots/01-home.png) | ![](docs/screenshots/02-gallery.png) |
+
+| Package selection | Extraction result |
+|---|---|
+| ![](docs/screenshots/03-apk-select.png) | ![](docs/screenshots/04-apk-result.png) |
+
+The gallery shot is a real run: 2,086 textures + 2,081 sprites + 563 audio clips in one pass.
+
+## Usage
+
+1. Open the app. The header turns green with `v1.0.0` once the backend is up (usually < 1 s).
+2. **APK 直解** tab → pick a package → name the task → tick what you want → start.
+3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
+4. Browse results in **素材库**, or find them in your file manager.
+
+If something's wrong, the bottom-right **自检** button prints the 11-check report — that's the first thing to read before reporting a bug.
+
+## Termux mode (optional)
+
+Still supported, and it's how you'd run this on a non-arm64 device or hack on the code:
+
+```bash
+pkg install -y python clang lld llvm ffmpeg git unzip
+git clone https://github.com/lanternasset/unity-asset-studio.git
+cd unity-asset-studio
+bash install.sh                       # deps + backend + port check
+cp img_tool/unity_img_tool.py ~/unity_img_tool.py
+bash unity_tool.sh start              # then leave Termux in the background
+```
+
+The APK probes 18080–18085 for the embedded backend and 8080–8085 for Termux, so both can coexist. `status` reports which one it found.
+
+## Build from source
+
+Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the 276 prebuilt `.so` files (CPython, ffmpeg, vgmstream, `libtexdec.so`) are **not** in git, 144 MB is too much for a repo. Releases carry the built APK instead.
+
+```bash
+cd img_apk
+cp build.env.example build.env        # point at your SDK
+APP_VER=1.0.0 bash build.sh
+```
+
+The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio.
+
+## Known limitations
+
+- **arm64-v8a only.** Every phone sold since ~2018, but not emulators on x86 hosts.
+- **Compressed textures can't be written back.** ASTC/ETC/DXT can't be re-encoded on device, so replacement supports uncompressed textures and PNG write-back only.
+- **APK direct extraction doesn't resume.** Each run re-unpacks into a temp dir. The **导出素材** tab does resume.
+- **Termux mode only: the Android 12+ app freezer.** In the background Termux gets `SIGSTOP`ped after ~10 s; set battery usage to "Unrestricted" for both apps. The embedded build has no such issue.
+- **Some fonts have no pixels.** Unity's `Font Texture` placeholders report `size=0`; they show up as empty references and there is nothing to extract.
+
+## Signing
+
+Release APKs and self-built ones share the same **public debug keystore**
+(`img_apk/keystore/debug.keystore`, alias `androiddebugkey`), on purpose: a self-built APK can update over an installed release without wiping data.
+
+The trade-off: anyone with this repo can sign a same-package APK that installs over yours. Treat releases as *trusted by source*, not cryptographically verified.
+
+## Legal
+
+This tool only parses file formats; it ships with no game assets. Use it on apps **you own or have purchased**, for personal backup, study or modding. No piracy, no redistribution, no commercial use. The repository and its releases contain no game assets.
+
+## License
+
+[AGPL-3.0](LICENSE). Derivatives — including one offered to others as a network service — must stay AGPL-3.0. **Closed-source commercial use needs written permission.**
+
+## Third-party components
+
+See [THIRD_PARTY.md](THIRD_PARTY.md). Key dependencies: [UnityPy](https://github.com/K0lb3/UnityPy) (MIT), [vgmstream](https://github.com/vgmstream/vgmstream), [FFmpeg](https://ffmpeg.org/) (LGPL), CPython (PSF).

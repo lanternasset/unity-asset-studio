@@ -1,0 +1,32 @@
+# --- 构建产物 ---
+build/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# --- 签名材料（绝不入库）---
+*.keystore
+*.jks
+!img_apk/keystore/debug.keystore
+
+# --- 运行时/本地配置 ---
+build.env
+.env
+*.log
+__pycache__/
+*.pyc
+
+# --- 导出与临时目录 ---
+out/
+tmp/
+.tmp*/
+*.progress.json
+
+# --- 系统 ---
+.DS_Store
+Thumbs.db
+
+# --- 预编原生库（144 MB，随 Release 发，不入库）---
+img_apk/libs/
+img_apk/assets/runtime.zip

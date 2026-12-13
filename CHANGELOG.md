@@ -1,0 +1,91 @@
+# Changelog
+
+All notable changes are documented here.
+
+**1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
+
+## [1.0.0] — 2026-12-14
+
+**One APK, no Termux.** Install a 64 MB APK and the whole pipeline — CPython, Pillow, UnityPy, ffmpeg, vgmstream and a native texture decoder — runs inside the app.
+
+### Added
+- **Embedded runtime.** CPython 3.14 + Pillow 13.0 + UnityPy 1.25.4 + ffmpeg 9.1 + vgmstream r2168 ship as `assets/runtime.zip` and unpack to the app's private dir on first launch. The interpreter starts by `exec`-ing `lib/arm64-v8a/libpy314.so`; `Py_Initialize` inside the app process crashes on device, so that route is retired for good.
+- **Native texture decoder shipped prebuilt.** `libtexdec.so` is cross-compiled with NDK r27c and bundled, so ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch decode in C. Single ASTC 1024×1024: 7.0 s → 0.077 s (90×); PVRTC: 7.1 s → 0.047 s (150×).
+- **Speed presets** (fast / normal / small) on both the Export and APK-direct screens. They set PNG compression level, PNG save threads and audio threads, and each states its price in the UI (fast: 20–50 % larger PNGs for ~1.8–2.5× speed).
+- **Lazy UnityPy import.** The HTTP port listens first, UnityPy warms up on a background thread, so the UI connects in ~0.3 s instead of waiting out the interpreter.
+- **Runtime self-check**, 11 checks: interpreter, Pillow round-trip, UnityPy, native decoder plus a real BC1 block decode, dlopen of the three big libs, ffmpeg run and a real encode, vgmstream, output-dir writability.
+- **Log pane**: auto-scroll follows only when you are already at the bottom, plus a "Jump to latest" pill and a **Copy log** button (native clipboard through the Java bridge, two JS fallbacks).
+- **i18n pass 2**: the self-check panel is fully bilingual now (it was injected DOM that bypassed the translation layer), plus 27 missing strings and 9 regex rules for dynamically assembled decoder messages.
+
+### Fixed
+- **3,681 phantom "empty references".** `_apk_extract()` renamed duplicate names to `xxx_2.assets.resS` while flattening an APK into the staging dir. Unity finds external texture streams by the exact `m_StreamData.path`, so every renamed file silently broke its textures. Names are never rewritten now. Same game: 668 → 4,702 assets, 3,681 → 2 empty references (the 2 left are `Font Texture` placeholders with `size=0`).
+- `_lzma` picked up the system's trimmed liblzma and failed with `cannot locate symbol "lzma_check_is_supported"`; the bundled copy is now `liblzma_ual.so` with `--replace-needed` applied.
+- Added the `attr` compat shim that `attrs` 2.x no longer guarantees (`ModuleNotFoundError: No module named 'attr'`).
+- Termux's brotli is two loose files rather than a directory, so it never matched the tar pattern; both are bundled now.
+- `T_STAT` reported 0.0 s for decode/save when the thread pool was in use.
+- Shell/backend version could disagree; `UAL_VER` is injected by the Java launcher.
+
+### Changed
+- The embedded build uses ports 18080–18085 so it never attaches to a leftover Termux backend; `/api/status` reports `env` (`embedded` / `termux`) and `prefix`.
+- App is **arm64-v8a only**.
+
+### Numbers (iQOO Neo11, one 4.7k-asset game)
+
+| Run | Time | Assets |
+|---|---|---|
+| First Termux version | 30+ min | — |
+| Termux, tuned | 618.3 s | 4,698 |
+| Embedded, speed = fast | 93.4 s | 4,702 |
+
+## 0.9.32
+
+### Changed
+- Backend picks a free port in 8080-8085 instead of hard-failing on 8080; the shell passes the chosen port to both backend and UI
+- Output root falls back from `/storage/emulated/0` to `~/storage/shared` when the former is not writable (no more `PermissionError` on start)
+- Audio worker count adapts to CPU cores; `UAL_PNG_COMPRESS` / `UAL_AUDIO_JOBS` / `UAL_ROOT` / `UAL_PORT` can override the defaults
+
+### Added
+- `install.sh`: one-command backend setup (deps, per-package pip install with failure summary, port pick, health check)
+- Frontend probes 8080-8085 and follows the backend-reported output root
+
+### Fixed
+- Placeholders no longer reference a specific test project
+
+## [0.9.31] — 2026-12-13
+
+### Added
+- **Bilingual UI (Chinese / English).** Language follows the system locale on first launch; a toggle sits in the header. All 88 interface strings and 12 placeholders are mapped, plus runtime status text, decoder-core messages, leftover checks and every `alert` / `confirm` dialog.
+- `?lang=en` / `?lang=zh` URL parameter to force a language.
+
+### Notes
+- Real output folder names (`_替换`, `_视频`, `贴图`, `Sprite`, `音频`) stay Chinese on disk; the English UI explains them in a footnote instead of renaming them.
+
+## [0.9.30] — 2026-12-12
+
+### Added
+- Three-stage timing report (`T_STAT`): object read / texture decode / PNG save, printed at the end of a run.
+- `_SAVE_JOBS` saving thread pool, so PNG compression no longer blocks the decode loop.
+- `peek_name()` fast path: on a resumed run, existing outputs are skipped by name without decoding.
+- Front-end `busyBtn()` — "check leftovers" / "clean leftovers" now show a busy state.
+
+### Fixed
+- Progress could exceed 100% (`STATE["processed"] = idx + 1`).
+- Disk writes on every object caused I/O storms; progress is now flushed on a timer (1.5 s state, 3 s log).
+
+## [0.9.29] — 2026-12-12
+
+### Added
+- `faulthandler` now writes native crashes to `~/.unity_crash.log` instead of dying silently.
+
+## [0.9.28] — 2026-12-12
+
+### Added
+- Memory guard: `RSS_LIMIT_MB = 1400` with `_drop_tex_cache()`, so long runs on large packages no longer get killed by the OS.
+
+## [0.9.26] — 2026-12-11
+
+### Added
+- Texture decode pipeline uses the self-compiled `libtexdec.so` when available (ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch), roughly 90–150× faster than pure Python.
+
+### Fixed
+- PNG compression level had no measurable effect (level 1 ≈ level 3, 20–21 ms); the real bottleneck was single-threaded texture decode.

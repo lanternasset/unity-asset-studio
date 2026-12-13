@@ -1,0 +1,154 @@
+# Unity Asset Studio
+
+**一个 APK，在你手机上把 Unity / Godot / RPG Maker 游戏里的贴图、精灵、音频全部抽出来。免 root、免电脑、免 Termux。**
+
+**简体中文** | [English](README.md)
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+
+![总览](docs/screenshots/00-overview.png)
+
+---
+
+## 下载
+
+**下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
+
+`UnityAssetStudio-1.0.0.apk` —— 64 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+
+首次启动会把自带的 8 MB 运行时解压出来（1~2 秒），之后每次启动不到 1 秒。不用 Termux、不用 pip、不用 clang、不用 root。
+
+## 为什么要把整个运行时塞进 APK
+
+桌面上的 AssetStudio、UABE 都很好用，但它们要你先把游戏包弄到电脑上，通常 2 GB 起步。手机上过去的办法只有两个：root 加 Magisk 模块，或者在 Termux 里拼一堆脚本，还得 `pkg install clang` 现场编译十几分钟。
+
+所以解释器跟着 app 一起发：
+
+```
+┌─ APK · 64 MB · arm64-v8a ──────────────────────────────┐
+│  WebView 界面              6 个 Tab · 中文 / English    │
+│  assets/runtime.zip  →  files/pyroot                   │
+│      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
+│  lib/arm64-v8a/libpy314.so          解释器本体          │
+│  lib/arm64-v8a/libffmpeg.so         视频 / 音频         │
+│  lib/arm64-v8a/libvgmstream_cli.so  FSB5 → WAV         │
+│  lib/arm64-v8a/libtexdec.so         NDK C 纹理解码      │
+└────────────────────────────────────────────────────────┘
+              ↓ exec + HTTP 127.0.0.1:18080
+```
+
+解释器**不是**用 `Py_Initialize` 嵌进去的——实机必闪退。app 直接把 `libpy314.so` 当进程 `exec` 起来。Android 的 W^X 限制只锁可写的 `app_data_file`，只读的安装目录依然可执行，所以解释器能直接从 `/data/app/` 里跑。
+
+选包 → 自动识别引擎 → 只把需要的数据解到临时目录 → 走标准导出管线 → 产物落到 `/storage/emulated/0/<任务名>/` 并登记进素材库。不做全解包，所以快，也不吃你存储。
+
+## 幕后故事
+
+一开始它就是个跑在 Termux 里的 Python 脚本：`pkg install clang`，在手机上编一个纹理解码核，等，然后看着它啃一个 4700 素材的游戏啃半小时。能用，但很难受。
+
+后来解码核重写成 C，vgmstream 接进线程池，同样的活降到 618 秒。可 Termux 还在后台——每十秒被冻结机制 `SIGSTOP` 一次，依赖一更新就换着花样 `ModuleNotFoundError`。
+
+那就把依赖搬进 APK。CPython、Pillow、UnityPy、ffmpeg、vgmstream 和那个 C 解码核，现在就是 64 MB 的 app 本体。按官方文档那样把解释器 `Py_Initialize` 嵌进 App 进程，实机崩了三次才确认这条路是死的；改成从只读安装目录里 `exec` 解释器二进制，第一次就通了。
+
+同一个游戏：30 分钟 → 618 秒 → 93 秒。它不再是一个脚本了。
+
+## 实测数字
+
+| 轮次 | 耗时 | 成功素材 |
+|---|---|---|
+| 初版 Termux（纯 Python 解码） | 30+ 分钟 | — |
+| Termux 调优后（原生核 + 线程池） | 618.3 s | 4,698 |
+| **内置版，极速档** | **93.4 s** | **4,702** |
+
+单张 1024×1024 解码：**ASTC 7.0 s → 0.077 s（90 倍）**，**PVRTC 7.1 s → 0.047 s（150 倍）**，靠的是 C 核。
+
+说句实话：93.4 s 那轮复用了已存在的输出目录，走的是「已存在就跳过」的快路径，干净的冷启动会更慢。
+
+## 功能
+
+| 功能 | 说明 |
+|---|---|
+| **APK 直解** | 自动识别 Unity / Godot / RPG Maker / 通用包，可读已安装应用或磁盘上的 APK |
+| **纹理解码** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch，原生 C 实现，比纯 Python 快 90~150 倍 |
+| **容器格式** | PKM / PVR / KTX2（Basis UASTC） |
+| **音频** | AudioClip 原样提取；FSB5 容器经 vgmstream 解成 WAV |
+| **速度档位** | 极速 / 标准 / 省空间，控制 PNG 压缩级别、PNG 保存线程、音频线程，并明写每档代价（极速：体积大 20~50 %，速度约 1.8~2.5 倍） |
+| **贴图替换** | 扫贴图列表、指定新 PNG、重新打包，原 APK 不动 |
+| **RPG Maker 解密** | 自动从 `System.json` 找 `encryptionKey`，三级兜底策略 |
+| **序列帧转视频** | FFmpeg 合成，可挂音频轨 |
+| **素材库** | 手势缩放灯箱、音频播放器、类型筛选、文件名搜索 |
+| **断点续跑** | 中断后按文件名跳过已有产物、不解码，重跑只要几秒 |
+| **运行时自检** | 11 项：解释器、Pillow 读写、UnityPy、原生解码（真解一个 BC1 块）、三个大库 dlopen、ffmpeg 实跑实编、vgmstream、输出目录可写 |
+
+## 截图
+
+| 首页 | 素材库 |
+|---|---|
+| ![](docs/screenshots/01-home.png) | ![](docs/screenshots/02-gallery.png) |
+
+| 选包 | 直解结果 |
+|---|---|
+| ![](docs/screenshots/03-apk-select.png) | ![](docs/screenshots/04-apk-result.png) |
+
+素材库那张是真跑出来的：一趟 2,086 张贴图 + 2,081 个精灵 + 563 个音频。
+
+## 用法
+
+1. 打开 app。后端起来后顶部变绿显示 `v1.0.0`（通常不到 1 秒）。
+2. **APK 直解** Tab → 选包 → 起任务名 → 勾要的东西 → 开始。
+3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
+4. 结果去 **素材库** 看，或者直接在文件管理器里找。
+
+出问题先点右下角 **自检**，那 11 行报告比什么都说明问题。
+
+## Termux 模式（可选）
+
+仍然保留，非 arm64 设备或者想改代码时用它：
+
+```bash
+pkg install -y python clang lld llvm ffmpeg git unzip
+git clone https://github.com/lanternasset/unity-asset-studio.git
+cd unity-asset-studio
+bash install.sh                       # 依赖 + 后端 + 端口检查
+cp img_tool/unity_img_tool.py ~/unity_img_tool.py
+bash unity_tool.sh start              # 然后让 Termux 留在后台
+```
+
+APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，两种模式可以共存，`status` 会报它连上了哪个。
+
+## 从源码构建
+
+需要 JDK 17+、Android SDK build-tools 33，以及 `img_apk/libs/arm64-v8a/`——那 276 个预编 `.so`（CPython、ffmpeg、vgmstream、`libtexdec.so`）**不在 git 里**，144 MB 塞不进仓库。直接下 Release 里的 APK 更省事。
+
+```bash
+cd img_apk
+cp build.env.example build.env        # 填你的 SDK 路径
+APP_VER=1.0.0 bash build.sh
+```
+
+构建链是 `ecj + d8 + aapt2 + apksigner` 手搓的，没有 Gradle、没有 NDK 工程、不用 Android Studio。
+
+## 已知限制
+
+- **只有 arm64-v8a。** 2018 年以后的手机都是，但 x86 主机上的模拟器不行。
+- **压缩格式贴图写不回去。** ASTC/ETC/DXT 在手机上没法重新编码，替换只支持未压缩贴图和 PNG 写回。
+- **APK 直解不续跑。** 每次重解到临时目录；**导出素材** Tab 支持续跑。
+- **仅 Termux 模式：Android 12+ 的后台冻结。** Termux 挂后台约 10 秒会被 `SIGSTOP`，把两个 app 的电池策略都设成「无限制」。内置版没有这个问题。
+- **有些字体本来就没像素。** Unity 的 `Font Texture` 占位纹理 `size=0`，会显示成空引用，本来就没东西可导。
+
+## 签名
+
+Release 包和自编译包共用同一个**公开 debug keystore**（`img_apk/keystore/debug.keystore`，别名 `androiddebugkey`），故意的：自编译包能覆盖安装官方包而不丢数据。
+
+代价是：拿到这个仓库的人都能签一个同包名 APK 覆盖安装到你机器上。把 Release 当「信任来源」而不是「密码学校验」。
+
+## 合规
+
+本工具只解析文件格式，本身不含任何游戏素材。请仅用于**你自己拥有或已购买**的应用，做个人备份、学习、改 mod。禁止盗版、禁止二次分发、禁止商用。仓库和 Release 里没有任何游戏资源。
+
+## 许可证
+
+[AGPL-3.0](LICENSE)。衍生作品——包括把它当网络服务提供给他人——都必须同样以 AGPL-3.0 发布。**闭源商用需要作者书面授权。**
+
+## 第三方组件
+
+见 [THIRD_PARTY.md](THIRD_PARTY.md)。主要依赖：[UnityPy](https://github.com/K0lb3/UnityPy)（MIT）、[vgmstream](https://github.com/vgmstream/vgmstream)、[FFmpeg](https://ffmpeg.org/)（LGPL）、CPython（PSF）。
