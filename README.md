@@ -14,9 +14,9 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.1.0.apk` — 67 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.2.0-beta.4.apk` — 67.6 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
-First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
+First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
 ## Why a whole runtime in an APK
 
@@ -169,7 +169,7 @@ Versions are semantic, not a build counter. `1.2.3` means: major = incompatible 
 | Channel | Looks like | versionCode | Where |
 |---|---|---|---|
 | **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
-| **Beta** | `1.2.0-beta.3` | `10200003` | releases marked *Pre-release* |
+| **Beta** | `1.2.0-beta.4` | `10200004` | releases marked *Pre-release* |
 | Alpha | internal only | — | drafts, not published |
 
 `versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
@@ -179,7 +179,7 @@ versionCode = MAJOR*10,000,000 + MINOR*100,000 + PATCH*1,000 + pre
 pre = 999 for stable, 1..998 for beta/alpha/rc
 ```
 
-That makes `1.2.0-beta.3` install over `1.2.0-beta.2`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.3` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
+That makes `1.2.0-beta.4` install over `1.2.0-beta.3`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.4` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
 
 Stable builds are cut only when a beta line has been sitting without a new bug for a while. Bugfixes that must reach stable users go out as `1.1.x`; everything else accumulates on the next beta.
 
