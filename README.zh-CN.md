@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.1-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![总览](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.0.0.apk` —— 64 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.0.1.apk` —— 64 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8 MB 运行时解压出来（1~2 秒），之后每次启动不到 1 秒。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -93,7 +93,7 @@
 
 ## 用法
 
-1. 打开 app。后端起来后顶部变绿显示 `v1.0.0`（通常不到 1 秒）。
+1. 打开 app。后端起来后顶部变绿显示 `v1.0.1`（通常不到 1 秒）。
 2. **APK 直解** Tab → 选包 → 起任务名 → 勾要的东西 → 开始。
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
@@ -122,7 +122,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 ```bash
 cd img_apk
 cp build.env.example build.env        # 填你的 SDK 路径
-APP_VER=1.0.0 bash build.sh
+APP_VER=1.0.1 bash build.sh
 ```
 
 构建链是 `ecj + d8 + aapt2 + apksigner` 手搓的，没有 Gradle、没有 NDK 工程、不用 Android Studio。

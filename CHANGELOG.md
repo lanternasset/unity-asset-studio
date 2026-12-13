@@ -4,6 +4,17 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.1] — 2026-12-14
+
+### Fixed
+- **The app called itself 素材导出解密.** `android:label` and the in-app `<h1>` now read **Unity Asset Studio**; the launcher icon no longer looks like a cracking tool.
+- **Version numbers disagreed.** `MainActivity` hard-coded `UAL_VER = "0.9.35"` in two places, so a 1.0.x install still reported v0.9.35 in the header. The shell now reads its own `versionName` from `PackageInfo`, and the backend fallback is `1.0.1`.
+- **No way to switch to English.** The language button was injected by JS only if `#hapBtn` was found, and it sat at the far edge of the header where it could be clipped. It is now a static `<button id="langBtn">` in the header with a `toggleLang()` handler, so EN / 中文 is always one tap away.
+- **Stale copy:** "音频解码为 WAV（需 Termux 装 vgmstream）" told embedded users to install Termux software they already ship with. Now "音频解码为 WAV（FSB5 → WAV）".
+
+### Removed
+- `libpybridge.so` (66 KB) and `PyBridge.java` — leftovers from the abandoned `Py_Initialize` approach, referenced by nothing. 276 → 275 native libs.
+
 ## [1.0.0] — 2026-12-14
 
 **One APK, no Termux.** Install a 64 MB APK and the whole pipeline — CPython, Pillow, UnityPy, ffmpeg, vgmstream and a native texture decoder — runs inside the app.

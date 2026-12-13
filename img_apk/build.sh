@@ -19,8 +19,8 @@ KS="${KS:-keystore/debug.keystore}"
 KS_ALIAS="${KS_ALIAS:-androiddebugkey}"
 KS_PASS="${KS_PASS:-android}"
 KEY_PASS="${KEY_PASS:-android}"
-APP_VER="${APP_VER:-0.9.35}"
-OUT="${OUT:-Unity素材导出_v${APP_VER}-test.apk}"
+APP_VER="${APP_VER:-1.0.1}"
+OUT="${OUT:-UnityAssetStudio_v${APP_VER}.apk}"
 ECJ_JAR="${ECJ_JAR:-}"
 ECJ_URL="${ECJ_URL:-https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar}"
 
@@ -46,7 +46,6 @@ fi
 rm -rf build/classes build/dex && mkdir -p build/classes build/dex
 
 if [ -d libs ]; then
-  [ -f libs/arm64-v8a/libpybridge.so ] || { echo "缺少 libs/arm64-v8a/libpybridge.so（JNI 桥），先编译 pybridge.c"; exit 1; }
   [ -f libs/arm64-v8a/libpython3.14.so ] || { echo "缺少 libpython3.14.so（内置运行时）"; exit 1; }
   [ -f assets/runtime.zip ] || { echo "缺少 assets/runtime.zip（标准库）"; exit 1; }
 fi

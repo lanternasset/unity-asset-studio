@@ -111,13 +111,14 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <body>
 <div class="top">
   <div>
-    <h1>Unity 素材导出</h1>
+    <h1>Unity Asset Studio</h1>
     <div class="ver" id="verline"></div>
   </div>
   <div class="pill"><span class="dot" id="dot"></span><span id="stateText">检测中…</span></div>
 </div>
 
-<div style="display:flex;justify-content:flex-end;margin:-4px 0 10px">
+<div style="display:flex;justify-content:flex-end;gap:8px;margin:-4px 0 10px">
+  <button id="langBtn" onclick="toggleLang()" style="width:auto;margin:0;padding:5px 12px;font-size:12px;font-weight:600;background:transparent;border:1px solid var(--line);color:var(--acc2);border-radius:99px">EN</button>
   <button id="hapBtn" onclick="toggleHaptic()" style="width:auto;margin:0;padding:5px 12px;font-size:12px;font-weight:600;background:transparent;border:1px solid var(--line);color:var(--acc);border-radius:99px">触感 · 开</button>
 </div>
 
@@ -212,7 +213,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="audio"> 音频 AudioClip</label>
   </div>
   <div class="row">
-    <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（需 Termux 装 vgmstream）</label>
+    <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
   </div>
   <style>
   .seg{display:flex;gap:8px;margin:4px 0 6px}
@@ -1651,7 +1652,7 @@ setInterval(async ()=>{
  "流程：选 APK → 自动判引擎（Unity / IL2CPP / RPG / 通用）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/<任务名>/ 并自动登记素材库。分包安装的 xapk/apks 不合并子包。": "Flow: pick an APK → engine is auto-detected (Unity / IL2CPP / RPG / generic) → only the needed data is unpacked to a temp dir and fed into the normal pipeline (no full unpack, saves space) → ready-made png/jpg/webp/ogg/mp3/m4a are pulled out directly → output lands in /storage/emulated/0/<task>/ and is registered in the library. For split installs (xapk/apks) sub-packages are not merged.",
  "任务名（本次输出文件夹名，必填）": "Task name (output folder, required)",
  "资源目录（APK 解包后的平铺目录）": "Source dir (the flattened output of an unpacked APK)",
- "音频解码为 WAV（需 Termux 装 vgmstream）": "Decode audio to WAV (needs vgmstream installed in Termux)",
+ "音频解码为 WAV（FSB5 → WAV）": "Decode audio to WAV (needs vgmstream installed in Termux)",
  "开始导出": "Start export",
  "性能档位": "Performance",
  "极速": "Fast",
@@ -1964,18 +1965,23 @@ setInterval(async ()=>{
     trDOM(document.body);
   }
 
+  window.toggleLang = function () {
+    try { localStorage.setItem("ual_lang", LANG === "en" ? "zh" : "en"); } catch (e) {}
+    location.reload();
+  };
+
   function mountLangSwitch() {
-    var hap = document.getElementById("hapBtn");
-    if (!hap || document.getElementById("langBtn")) return;
-    var b = document.createElement("button");
-    b.id = "langBtn";
+    var b = document.getElementById("langBtn");
+    if (!b) {
+      var hap = document.getElementById("hapBtn");
+      if (!hap) return;
+      b = document.createElement("button");
+      b.id = "langBtn";
+      b.style.cssText = "width:auto;margin:0;padding:5px 12px;font-size:12px;font-weight:600;background:transparent;border:1px solid var(--line);color:var(--acc2);border-radius:99px";
+      hap.parentNode.insertBefore(b, hap.nextSibling);
+    }
     b.textContent = (LANG === "en" ? "中文" : "EN");
-    b.style.cssText = "width:auto;margin:0 0 0 8px;padding:5px 12px;font-size:12px;font-weight:600;background:transparent;border:1px solid var(--line);color:var(--acc2);border-radius:99px";
-    b.onclick = function () {
-      try { localStorage.setItem("ual_lang", LANG === "en" ? "zh" : "en"); } catch (e) {}
-      location.reload();
-    };
-    hap.parentNode.insertBefore(b, hap.nextSibling);
+    b.onclick = window.toggleLang;
   }
 
   if (LANG === "en") {

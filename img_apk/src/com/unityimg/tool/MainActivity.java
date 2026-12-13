@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r18";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r19";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -264,7 +264,7 @@ public class MainActivity extends Activity {
                 + dir + "/lib/python3.14/site-packages");
         env.put("LD_LIBRARY_PATH", libDir);
         env.put("UAL_LIBDIR", libDir);
-        env.put("UAL_VER", "0.9.35");
+        env.put("UAL_VER", verName());
         env.put("UAL_ROOT", outRoot());
         env.put("UAL_PORT", String.valueOf(apiPort));
         env.put("HOME", getFilesDir().getAbsolutePath());
@@ -277,6 +277,15 @@ public class MainActivity extends Activity {
         writeSmall(new File(getFilesDir(), "pybridge.log"),
                 "exec: " + py.getAbsolutePath() + "\nport=" + apiPort + "\nroot=" + outRoot()
                         + "\nlibdir=" + libDir + "\npid=" + (p == null ? -1 : 0) + "\n");
+    }
+
+    /** 后端显示的版本号直接取本 APK 的 versionName，省得两处各写一份再对不上。 */
+    private String verName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "1.0.1";
+        }
     }
 
     /** 同步执行 selfcheck.py，最多 45 秒，返回全部输出。 */
@@ -299,7 +308,7 @@ public class MainActivity extends Activity {
                     + dir + "/lib/python3.14/site-packages");
             env.put("LD_LIBRARY_PATH", libDir);
             env.put("UAL_LIBDIR", libDir);
-            env.put("UAL_VER", "0.9.35");
+            env.put("UAL_VER", verName());
             env.put("UAL_ROOT", outRoot());
             env.put("HOME", getFilesDir().getAbsolutePath());
             env.put("TMPDIR", getFilesDir().getAbsolutePath());
