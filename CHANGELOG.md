@@ -4,6 +4,29 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.5] — 2026-12-14 · beta
+
+Four asset types that used to be invisible: MonoBehaviour, Material, Shader, AnimationClip. Asset coverage goes from 6 of 11 to 10 of 11.
+
+### What comes out
+- `组件/` — MonoBehaviour as JSON read through the TypeTree, **named after the real class**. `m_Script` is a PPtr to a `MonoScript`; reading its `m_ClassName` turns a file called `MonoBehaviour_101.json` into `PlayerData_101.json`. That is the difference between "a folder of noise" and "the config tables of the game"
+- `材质/` — Material as JSON, `m_SavedProperties` intact (floats, colors, textures with their PPtr ids)
+- `着色器/` — the shader body. Text (GLES / Metal / HLSL source) → `.shader`; DXBC container → `.dxbc`; anything else → `.bin`. No disassembly, no pretending
+- `动画/` — AnimationClip as JSON, with a size guard: any array over 300 entries collapses to `{_len, _head}` holding the length and the first 3 items, so a 5000-curve clip writes ~200 bytes of skeleton instead of 40 MB
+
+### No TypeTree, no lie
+When the tree is stripped (common on il2cpp builds) the object falls back to `.bytes` raw data, named by type + `path_id`, and the log says "无类型树, 已落原始字节(不可读)" **once**, not 3000 times. A guessed JSON that means nothing would be worse than no file at all.
+
+### Toggle
+`more` checkbox, **on by default**, on both tabs — these are cheap to extract and they are the reason some people open the APK in the first place. Meshes stay off by default.
+
+### Verified
+- mock objects, 9 assertions, all pass: text shader → `.shader` content intact; DXBC → `.dxbc`; Material JSON field readable (`m_SavedProperties.m_Floats[0][0] == "_Gloss"`); MonoBehaviour named `PlayerData_101.json` via the PPtr; no-TypeTree → `.bytes` bytes identical + the one-time notice; 5000-element curve → `_len` 5000 / `_head` 3 and the file is 165 B; re-run → skip, no rewrite; empty tree → no crash
+- `python3 -c "import ast"` clean; frontend `node --check` on both blocks
+
+### Honest limit
+I still have no real Unity bundle on hand, so what is verified is the branch logic against mock objects, not "opens a real game's `PlayerData`". TypeTree-present packages should work because `read_typetree()` is upstream code; TypeTree-stripped ones will land raw bytes until someone gives me a real sample to build the metadata reader against.
+
 ## [1.2.0-beta.4] — 2026-12-14 · beta
 
 Startup, disk space, and the honest signing note. Three things a review of beta.2 called out, actually fixed.

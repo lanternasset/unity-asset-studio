@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.4"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.5"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4376,7 +4376,7 @@ def _apply_bundle_key(cfg):
 
 
 def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc=True,
-                do_mesh=False):
+                do_mesh=False, do_more=True):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4466,7 +4466,7 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
 
         if _boot_unitypy():
             _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env,
-                    do_misc=do_misc, do_mesh=do_mesh)
+                    do_misc=do_misc, do_mesh=do_mesh, do_more=do_more)
         if cnt["image"] or cnt["audio"] or cnt["video"]:
             _log("汇总: 直读媒体 图 %d / 音 %d / 视频 %d, 另有引擎内导出见上" %
                  (cnt["image"], cnt["audio"], cnt["video"]))
@@ -4915,7 +4915,7 @@ def _apply_speed(prof):
 
 
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None, do_misc=True,
-            do_mesh=False):
+            do_mesh=False, do_more=True):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -4937,6 +4937,11 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             dirs["Font"] = os.path.join(out, "字体")
         if do_mesh:
             dirs["Mesh"] = os.path.join(out, "模型")
+        if do_more:
+            dirs["MonoBehaviour"] = os.path.join(out, "组件")
+            dirs["Material"] = os.path.join(out, "材质")
+            dirs["Shader"] = os.path.join(out, "着色器")
+            dirs["AnimationClip"] = os.path.join(out, "动画")
         for d in dirs.values():
             os.makedirs(d, exist_ok=True)
         decode_tasks = []
@@ -5013,6 +5018,21 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 STATE["cur"] = t
                 done = idx + 1
             if t not in dirs:
+                _tick(done, total)
+                continue
+            # 这四类不走 o.read(): MonoBehaviour 读对象会把整棵树反序列化一遍,
+            # 而我们只想要 typetree, 多花的时间白扔。
+            if t in _MORE_TYPES:
+                try:
+                    st, msg = _export_more(o, t, dirs[t])
+                    with LOCK:
+                        STATE[st] = int(STATE.get(st, 0)) + 1
+                    if msg:
+                        _log(msg)
+                except BaseException as e:
+                    with LOCK:
+                        STATE["fail"] += 1
+                    _log("%s 导出失败 %s: %r" % (t, o.path_id, e))
                 _tick(done, total)
                 continue
             try:
@@ -6231,6 +6251,124 @@ def _love_worker(apks, out, do_tex, do_audio, do_generic):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+# ===================== 组件 / 材质 / 着色器 / 动画 =====================
+# 这四类以前直接进不了 dirs, 等于不存在。策略: 包里有类型树(typetree)就读成 JSON,
+# 读不出就老实落原始字节并明确标注, 不编一个看不懂的结构假装成功。
+_MORE_TYPES = ("MonoBehaviour", "Material", "Shader", "AnimationClip")
+_MORE_LIMIT = 300          # JSON 里单个数组最多留 3 项 + 长度, 免得曲线/顶点把文件撑爆
+_MORE_WARNED = [False]     # "无类型树" 只提示一次, 否则几千条刷屏
+
+
+def _jsonable(v, depth=0):
+    """把 typetree 转成能吃 json.dumps 的东西, 并给大数组封顶。"""
+    if depth > 24:
+        return "<deep>"
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        if len(v) > _MORE_LIMIT:
+            return {"_len": len(v), "_head": [_jsonable(x, depth + 1) for x in v[:3]]}
+        return [_jsonable(x, depth + 1) for x in v]
+    if isinstance(v, (bytes, bytearray)):
+        b = bytes(v)
+        if len(b) <= 64:
+            return {"_bytes": len(b), "hex": b.hex()}
+        return {"_bytes": len(b)}
+    if isinstance(v, (set, frozenset)):
+        return [_jsonable(x, depth + 1) for x in v]
+    if isinstance(v, (bool, int, float, str)) or v is None:
+        return v
+    return str(v)
+
+
+def _script_class_name(tree):
+    """MonoBehaviour 的真实类名在 m_Script 指向的 MonoScript.m_ClassName 里。
+    拿到了就是 PlayerData / ItemConfig 这种能看懂的名字, 拿不到就只能叫 MonoBehaviour。"""
+    try:
+        sc = tree.get("m_Script") if isinstance(tree, dict) else None
+        if sc is not None and hasattr(sc, "read"):
+            cn = getattr(sc.read(), "m_ClassName", "") or ""
+            if cn:
+                return str(cn)
+    except BaseException:
+        pass
+    return ""
+
+
+def _write_bytes(dst, payload):
+    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+        return False
+    with open(dst, "wb") as f:
+        f.write(payload)
+    return True
+
+
+def _export_more(o, t, d):
+    """返回 (state, msg)。state ∈ ok/skip/fail。"""
+    try:
+        tree = o.read_typetree()
+    except BaseException:
+        tree = None
+    if not isinstance(tree, dict):
+        tree = None
+
+    # ---- 着色器: 本体是编译后的字节, 文本型(GLES/Metal)能直接当 .shader 看 ----
+    if t == "Shader":
+        raw = b""
+        nm = ""
+        if tree is not None:
+            raw = bytes(tree.get("m_Script") or b"")
+            nm = str(tree.get("m_Name") or "")
+        if not raw:
+            try:
+                sh = o.read()
+                raw = bytes(getattr(sh, "m_Script", b"") or b"")
+                nm = nm or str(getattr(sh, "m_Name", "") or "")
+            except BaseException:
+                raw = b""
+        if not raw:
+            return ("skip", "")
+        txt = None
+        try:
+            c = raw.decode("utf-8")
+            if "Shader" in c[:4000] or "//" in c[:400]:
+                txt = c
+        except BaseException:
+            txt = None
+        if txt is not None:
+            ext, payload = ".shader", txt.encode("utf-8")
+        elif raw[:4] == b"DXBC":
+            ext, payload = ".dxbc", raw
+        else:
+            ext, payload = ".bin", raw
+        dst = os.path.join(d, "%s_%s%s" % (_safe_name(nm or "shader"), o.path_id, ext))
+        return ("ok" if _write_bytes(dst, payload) else "skip", "")
+
+    nm = ""
+    if tree is not None:
+        if t == "MonoBehaviour":
+            nm = _script_class_name(tree) or str(tree.get("m_Name") or "")
+        else:
+            nm = str(tree.get("m_Name") or "")
+
+    if tree is not None:
+        body = json.dumps(_jsonable(tree), ensure_ascii=False, indent=1).encode("utf-8")
+        dst = os.path.join(d, "%s_%s.json" % (_safe_name(nm or t), o.path_id))
+        return ("ok" if _write_bytes(dst, body) else "skip",
+                "" if body else "%s 类型树为空 %s" % (t, o.path_id))
+
+    # 没类型树: 落原始字节, 名字都不知道, 按 path_id 命名
+    try:
+        raw = bytes(o.get_raw_data())
+    except BaseException:
+        raw = b""
+    if not raw:
+        return ("skip", "")
+    dst = os.path.join(d, "%s_%s.bytes" % (t, o.path_id))
+    return ("ok" if _write_bytes(dst, raw) else "skip",
+            "%s 无类型树, 已落原始字节(不可读)" % t if not _MORE_WARNED[0] else "")
+
+
 # ===================== 序列帧表 -> 视频 =====================
 def _sprite_collect_images(src, images):
     if images:
@@ -6759,7 +6897,8 @@ class Handler(BaseHTTPRequestHandler):
             do_generic = bool(cfg.get("generic", True))
             do_misc = bool(cfg.get("misc", True))
             do_mesh = bool(cfg.get("mesh", False))
-            if not (do_tex or do_sprite or do_audio or do_generic or do_misc or do_mesh):
+            do_more = bool(cfg.get("more", True))
+            if not (do_tex or do_sprite or do_audio or do_generic or do_misc or do_mesh or do_more):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
             with LOCK:
@@ -6770,7 +6909,7 @@ class Handler(BaseHTTPRequestHandler):
             PAUSE_EVT.set()
             threading.Thread(target=_apk_worker,
                              args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc,
-                                   do_mesh),
+                                   do_mesh, do_more),
                              daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
@@ -6795,6 +6934,7 @@ class Handler(BaseHTTPRequestHandler):
         do_decode = bool(cfg.get("adecode", AUDIO_DECODE))
         do_misc = bool(cfg.get("misc", True))
         do_mesh = bool(cfg.get("mesh", False))
+        do_more = bool(cfg.get("more", True))
         resume_flag = bool(cfg.get("resume", True))
         speed = str(cfg.get("speed") or "normal")
         if speed not in SPEED_PROFILES:
@@ -6811,7 +6951,8 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_worker,
                          args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         kwargs={"do_misc": do_misc, "do_mesh": do_mesh}, daemon=True).start()
+                         kwargs={"do_misc": do_misc, "do_mesh": do_mesh, "do_more": do_more},
+                         daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 
