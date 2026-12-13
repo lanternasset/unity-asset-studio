@@ -4,6 +4,40 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.1] — 2026-12-14 · beta
+
+Three more engines, and an honest line about a fourth. `1.1.0` was the stable baseline; this is the first build on the beta channel, so it carries the `-beta.1` suffix, an orange `BETA` badge in the header, and `versionCode 10200001`.
+
+### New: Cocos Creator / Cocos2d-x
+`.jsc` / `.luac` / `.cconb`, a `libcocos*` engine library, a web-build marker, or any `.plist` containing `<key>frames</key>` is enough to identify it. The atlas work is the point:
+
+- frames are cut by their plist rect, not the whole sheet left as one image
+- `trimmed` frames are pasted back onto a `sourceSize` canvas at their `offset` — otherwise you get a pile of mismatched tiles
+- `rotated` frames are transposed back
+- output goes to `贴图/<subdir>__<atlas>/<frame>.png`, and the sheet itself is left to the generic pass so nothing is duplicated
+
+Encrypted scripts are counted and named in the log. They are not decompiled.
+
+### New: Ren'Py
+`.rpa` archives, RPA-2.0 / 3.0 / 3.2, read straight out of the APK:
+
+- index is zlib + pickle; it is read through a restricted unpickler that only admits basic containers, so a crafted archive cannot run code on your phone (verified: a `__reduce__` payload is rejected and never executes)
+- 3.x entries are de-XORed with the header key, with a plain fallback if a packer skipped the XOR
+- files land in `贴图` / `音频` / `其他` by extension, keeping their archive paths, so `images/cg/foo.png` stays recognisable
+- loose `assets/game/` files next to the archive still come out through the generic pass
+
+### New: Love2D
+A `.love` file is a zip. It gets opened as one and its images / audio extracted, prefixed with the package name.
+
+### Recognised, not unpacked: Unreal
+`.pak` count and version are named in the engine readout so you know what you are looking at, but pak v8–v11 needs AES + Oodle, which is not in this build. Saying so beats pretending.
+
+### Verified locally (synthetic fixtures, not real games)
+- Cocos: 3-frame atlas, output sizes 16×16 / 16×16 / 20×12 — trimmed and rotated frames reconstruct correctly
+- Ren'Py: 5 entries across png / ogg / rpyc / ttf, all extracted; RPA-3.2 path also checked
+- Love2D: image + audio + lua out of a nested zip
+- `_apk_scan_zip` names all three correctly; packages with no atlas texture fail cleanly instead of writing junk
+
 ## [1.1.0] — 2026-12-14 · first stable
 
 The 1.0.x line bumped the third digit for every build, which made the version number a build counter and every release look equally provisional. 1.1.0 resets that: it is the accumulated 1.0.3 → 1.0.6 work, cut once as a stable baseline, with the ongoing work moving to a `-beta.N` line.

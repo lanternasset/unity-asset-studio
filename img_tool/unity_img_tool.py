@@ -12,7 +12,7 @@ Unity 素材导出工具后端 v0.6-test
 - 启动: python3 unity_img_tool.py  (壳 APK / 浏览器访问 http://localhost:8080)
 """
 import os, sys, types, re, io, gc, json, time, shutil, subprocess, threading, traceback, tempfile, zipfile
-import struct, math
+import struct, math, pickle, zlib, plistlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 try:
@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.0.1"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.1"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -341,12 +341,15 @@ def _apk_scan_zip(apks):
     每个条目存 (zip路径, ZipInfo), 便于从对应分包取数据。"""
     serials, ress, media, names, unreadable = [], [], [], [], []
     impl = ""
+    cocos_plist = 0
+    rpa_hits, love_hits = [], []
     for zp in apks:
         try:
             zf = zipfile.ZipFile(zp)
         except Exception:
             unreadable.append(zp)
             continue
+        plist_try = 0
         with zf:
             for info in zf.infolist():
                 if info.is_dir() or info.file_size <= 0:
@@ -366,8 +369,21 @@ def _apk_scan_zip(apks):
                     continue
                 if _apk_should_skip(low):
                     continue
+                if low.endswith(".rpa"):
+                    rpa_hits.append((zp, info))
+                elif low.endswith(".love"):
+                    love_hits.append((zp, info))
                 if low.endswith(LIB_IMG_EXT + LIB_AUD_EXT + LIB_VID_EXT):
                     media.append((zp, info))
+                    continue
+                # Cocos 的图集描述是 .plist, 只认里面带 frames 的那种(CCB/TexturePacker)
+                if low.endswith(".plist") and plist_try < 6 and info.file_size < 8_000_000:
+                    plist_try += 1
+                    try:
+                        if b"<key>frames</key>" in zf.open(info).read(16384):
+                            cocos_plist += 1
+                    except Exception:
+                        pass
     if any(n.endswith("assets/bin/data/managed/metadata/global-metadata.dat") for n in names):
         impl = "IL2CPP"
     elif any(n.endswith("assets/bin/data/managed/assembly-csharp.dll") for n in names):
@@ -390,6 +406,17 @@ def _apk_scan_zip(apks):
         engines.append("RPG Maker MV/MZ")
     elif is_rpgmv_enc:
         engines.append("RPG Maker(加密)")
+    is_cocos = _cocos_detect(names, cocos_plist)
+    if is_cocos:
+        engines.append(is_cocos)
+    is_renpy = _renpy_detect(names)
+    if is_renpy:
+        engines.append("Ren'Py")
+    if love_hits:
+        engines.append("Love2D(%d 个 .love)" % len(love_hits))
+    ue = _ue_detect(names)
+    if ue:
+        engines.append(ue)
     if not engines:
         engines.append("通用(按扩展名直扫)")
     if is_rpgmv:
@@ -398,6 +425,8 @@ def _apk_scan_zip(apks):
     return {"serials": serials, "ress": ress, "media": media,
             "engine": " + ".join(engines), "godot": is_godot,
             "rpgmv": is_rpgmv, "rpgmv_enc": is_rpgmv_enc,
+            "cocos": bool(is_cocos), "renpy": bool(is_renpy),
+            "rpa": rpa_hits, "love": love_hits,
             "unreadable": unreadable}
 
 
@@ -4370,7 +4399,8 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
         _log("引擎判定: %s · 序列化文件 %d · 外部资源 %d · 直读媒体 %d"
              % (info["engine"], len(serials), len(ress), len(media)))
         use_rpg = info.get("rpgmv") or info.get("rpgmv_enc")
-        if not (serials or media) and not info.get("godot") and not use_rpg:
+        if not (serials or media or info.get("rpa") or info.get("love")) \
+                and not info.get("godot") and not use_rpg and not info.get("cocos"):
             _log("包里没找到可提取的图片/音频, 可能被加密、分包未拷全, 或引擎不吃这套结构")
         os.makedirs(out, exist_ok=True)
 
@@ -4378,6 +4408,15 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
             _log("没勾任何提取项")
         if use_rpg and (do_tex or do_audio or do_generic):
             _rpgmv_worker(apks, out, do_tex, do_audio)
+
+        # Cocos / Ren'Py / Love2D: 图集切帧与归档解包(通用媒体分支覆盖不到的部分)
+        if do_tex or do_audio or do_generic:
+            if info.get("cocos"):
+                _cocos_worker(apks, out, do_tex, do_audio, do_generic)
+            if info.get("rpa"):
+                _renpy_worker(apks, info["rpa"], out, do_tex, do_audio, do_generic)
+            if info.get("love") and do_generic:
+                _love_worker(apks, out, do_tex, do_audio, do_generic)
 
         if info.get("godot"):
             if not do_tex and not do_audio and not do_generic:
@@ -5475,6 +5514,477 @@ def _rpgmv_worker(apks, out, do_img, do_audio):
                 zf.close()
             except Exception:
                 pass
+
+
+
+# ===================== 引擎扩展: Cocos / Ren'Py / Love2D =====================
+COCOS_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+COCOS_AUD_EXT = (".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".opus")
+COCOS_SCRIPT_EXT = (".jsc", ".luac", ".cconb")
+RPA_VERS = ("RPA-2.0", "RPA-3.0", "RPA-3.2")
+
+
+def _cocos_detect(names, plist_hits=0):
+    """Cocos Creator / Cocos2d-x 指纹: 编译脚本、引擎库、web 构建标志, 或带 frames 的图集。"""
+    if any(n.endswith(COCOS_SCRIPT_EXT) for n in names):
+        return "Cocos(Creator)"
+    if any("/libcocos" in n or n.endswith("libcocos2djs.so") for n in names):
+        return "Cocos2d-x(lib)"
+    marks = ("assets/src/settings.js", "assets/src/project.json", "assets/main.js",
+             "assets/src/chunks/bundle.js", "src/settings.js")
+    if any(n.endswith(marks) for n in names):
+        return "Cocos(Creator)"
+    if plist_hits:
+        return "Cocos(图集)"
+    return ""
+
+
+def _renpy_detect(names):
+    if any(n.endswith((".rpa", ".rpyc")) for n in names):
+        return True
+    return any(n.startswith(("assets/renpy/", "renpy/", "assets/game/")) for n in names)
+
+
+def _ue_detect(names):
+    n = sum(1 for x in names if x.endswith(".pak"))
+    if not n:
+        return ""
+    return "Unreal(pak×%d, 本版不解包)" % n
+
+
+def _plist_nums(v):
+    if isinstance(v, (list, tuple)):
+        try:
+            return [float(x) for x in v]
+        except Exception:
+            return []
+    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", str(v if v is not None else ""))]
+
+
+def _plist_rect(v):
+    if isinstance(v, dict):
+        return (float(v.get("x", 0) or 0), float(v.get("y", 0) or 0),
+                float(v.get("width", 0) or v.get("w", 0) or 0),
+                float(v.get("height", 0) or v.get("h", 0) or 0))
+    n = _plist_nums(v)
+    return tuple(n[:4]) if len(n) >= 4 else (0.0, 0.0, 0.0, 0.0)
+
+
+def _plist_pair(v):
+    if isinstance(v, dict):
+        return (float(v.get("width", 0) or v.get("w", 0) or 0),
+                float(v.get("height", 0) or v.get("h", 0) or 0))
+    if isinstance(v, (list, tuple)):
+        n = _plist_nums(v)
+        return (n[0], n[1]) if len(n) >= 2 else (0.0, 0.0)
+    a = re.split(r"[{}]", str(v if v is not None else ""))[1] if "{" in str(v or "") else str(v or "")
+    n = _plist_nums(a)
+    return (n[0], n[1]) if len(n) >= 2 else (0.0, 0.0)
+
+
+def _plist_point(v):
+    if isinstance(v, dict):
+        return (float(v.get("x", 0) or 0), float(v.get("y", 0) or 0))
+    a = re.split(r"[{}]", str(v if v is not None else ""))[1] if "{" in str(v or "") else str(v or "")
+    n = _plist_nums(a)
+    return (n[0], n[1]) if len(n) >= 2 else (0.0, 0.0)
+
+
+def _cocos_cut(img, frames, out_dir, stat):
+    """按 plist 的 frames 从图集切帧。rotated 表示图在 atlas 里逆时针转了 90°(PIL 正向即转回)。
+    trimmed 的帧按 offset 贴回 sourceSize 画布, 否则会得到一堆积尺寸不一的小图。"""
+    rot90 = getattr(getattr(Image, "Transpose", Image), "ROTATE_90", 2)
+    os.makedirs(out_dir, exist_ok=True)
+    for name, fr in (frames or {}).items():
+        if not isinstance(fr, dict):
+            stat["fail"] += 1
+            continue
+        x, y, w, h = _plist_rect(fr.get("frame") or fr.get("textureRect"))
+        if w <= 0 or h <= 0:
+            stat["fail"] += 1
+            continue
+        box = (int(round(x)), int(round(y)), int(round(x + w)), int(round(y + h)))
+        if min(box[0], box[1]) < 0 or box[2] > img.width or box[3] > img.height:
+            stat["fail"] += 1
+            continue
+        tile = img.crop(box)
+        if fr.get("rotated") or fr.get("textureRotated"):
+            tile = tile.transpose(rot90)
+        sw, sh = _plist_pair(fr.get("sourceSize") or fr.get("spriteSourceSize"))
+        if sw > 0 and sh > 0 and (sw > tile.width + 1 or sh > tile.height + 1):
+            if tile.mode != "RGBA":
+                tile = tile.convert("RGBA")
+            canvas = Image.new("RGBA", (int(round(sw)), int(round(sh))), (0, 0, 0, 0))
+            ox, oy = _plist_point(fr.get("offset") or fr.get("spriteOffset"))
+            px = int(round((sw - tile.width) / 2.0 + ox))
+            py = int(round((sh - tile.height) / 2.0 - oy))
+            canvas.paste(tile, (px, py), tile)
+            tile = canvas
+        base = _safe_name(str(name).replace("\\", "/").rsplit("/", 1)[-1])
+        stem, ext = os.path.splitext(base)
+        try:
+            tile.save(os.path.join(out_dir, stem + (ext if ext else ".png")))
+            stat["ok"] += 1
+        except Exception:
+            stat["fail"] += 1
+
+
+def _cocos_worker(apks, out, do_tex, do_audio, do_generic):
+    """Cocos 直解: 只做通用分支做不到的两件事——图集按 plist 切帧、统计加密脚本。
+    整图和音频交给通用媒体分支(避免重复搬同一张图)。"""
+    t0 = time.time()
+    zips, plists, imgs, scripts = {}, [], {}, 0
+    try:
+        for zp in apks:
+            try:
+                zips[zp] = zipfile.ZipFile(zp)
+            except Exception as e:
+                _log("打不开 %s: %r" % (os.path.basename(zp), e))
+        for zp, zf in zips.items():
+            for inf in zf.infolist():
+                if inf.is_dir() or inf.file_size <= 0:
+                    continue
+                low = inf.filename.lower()
+                if low.startswith("assets/www/"):
+                    continue
+                if low.endswith(".plist"):
+                    plists.append((zp, inf))
+                elif low.endswith(COCOS_IMG_EXT):
+                    imgs[low] = (zp, inf)
+                elif low.endswith(COCOS_SCRIPT_EXT):
+                    scripts += 1
+        if scripts:
+            _log("Cocos 编译脚本 %d 个(.jsc/.luac/.cconb 已加密, 本版只跳过不反编译)" % scripts)
+        with LOCK:
+            STATE["phase"] = "cocos"
+            STATE["processed"] = 0
+            STATE["total"] = len(plists)
+            STATE["ok"] = STATE["fail"] = STATE["skip"] = 0
+        stat = {"ok": 0, "fail": 0}
+        cut = 0
+        for pi, (zp, inf) in enumerate(plists):
+            PAUSE_EVT.wait()
+            try:
+                raw = zips[zp].read(inf)
+                if b"<key>frames</key>" not in raw[:40000]:
+                    with LOCK:
+                        STATE["skip"] += 1
+                    continue
+                try:
+                    d = plistlib.loads(raw)
+                except Exception as e:
+                    _log("plist 解析失败 %s: %r" % (os.path.basename(inf.filename), e))
+                    with LOCK:
+                        STATE["fail"] += 1
+                    continue
+                frames = d.get("frames") or {}
+                if not frames:
+                    with LOCK:
+                        STATE["skip"] += 1
+                    continue
+                meta = d.get("metadata") or {}
+                tex = str(meta.get("textureFileName") or "").strip()
+                d0 = inf.filename.rsplit("/", 1)[0] if "/" in inf.filename else ""
+                stem = os.path.splitext(os.path.basename(inf.filename))[0]
+                cands = []
+                if tex:
+                    cands.append((d0 + "/" + tex).lower())
+                for e in COCOS_IMG_EXT:
+                    cands.append((d0 + "/" + stem + e).lower())
+                    cands.append(("" + stem + e) if not d0 else ("/".join([d0, stem + e]).lower()))
+                hit = next((imgs[c] for c in cands if c in imgs), None)
+                if hit is None:
+                    _log("图集找不到同名贴图, 跳过: %s" % os.path.basename(inf.filename))
+                    with LOCK:
+                        STATE["fail"] += 1
+                    continue
+                data = zips[hit[0]].read(hit[1])
+                img = Image.open(io.BytesIO(data))
+                img.load()
+                if img.mode not in ("RGBA", "RGB"):
+                    img = img.convert("RGBA")
+                sub = d0.replace("/", "__")
+                outdir = os.path.join(out, "贴图", ((sub + "__") if sub else "") + stem)
+                before = stat["ok"]
+                _cocos_cut(img, frames, outdir, stat)
+                if stat["ok"] == before and len(frames) > 0:
+                    with LOCK:
+                        STATE["fail"] += 1
+                    continue
+                cut += 1
+                with LOCK:
+                    STATE["ok"] += 1
+                    STATE["cur"] = os.path.basename(inf.filename)
+                _log("图集 %s -> %d 帧 (%s)" % (os.path.basename(inf.filename), stat["ok"] - before,
+                                              os.path.basename(outdir)))
+            except BaseException as e:
+                with LOCK:
+                    STATE["fail"] += 1
+                _log("图集失败 %s: %r" % (os.path.basename(inf.filename), e))
+            with LOCK:
+                STATE["processed"] = pi + 1
+        if not plists:
+            _log("没有 .plist 图集, Cocos 只走通用媒体提取")
+        _log("Cocos 图集完成: %d 张图集, 共切 %d 帧(失败 %d), 耗时 %.1fs"
+             % (cut, stat["ok"], stat["fail"], time.time() - t0))
+    except BaseException as e:
+        with LOCK:
+            STATE["error"] = str(e)
+        _log("Cocos 抽图异常: %r" % e)
+        traceback.print_exc()
+    finally:
+        for zf in zips.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+
+
+class _RPAUnpickler(pickle.Unpickler):
+    """RPA 索引是 pickle。只放行基础容器, 挡住归档里塞的任意 __reduce__。"""
+
+    _OK = {("collections", "OrderedDict"), ("builtins", "set"), ("__builtin__", "set")}
+
+    def find_class(self, module, name):
+        if (module, name) in self._OK:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError("blocked %s.%s" % (module, name))
+
+
+def _renpy_rpa_index(path):
+    """读 RPA-2.0/3.0/3.2 索引, 返回 ([(名字, 偏移, 长度)], 版本)。3.x 的偏移和长度都跟 key 异或。"""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        head = f.readline(256)
+        parts = head.strip().split()
+        ver = parts[0].decode("ascii", "ignore") if parts else ""
+        if not ver.startswith("RPA-"):
+            raise ValueError("不是 RPA 归档(头: %r)" % head[:24])
+        if ver == "RPA-2.0":
+            off, key = int(parts[1], 16), 0
+        elif ver in ("RPA-3.0", "RPA-3.2"):
+            off, key = int(parts[1], 16), int(parts[2], 16)
+        else:
+            raise ValueError("不支持的 RPA 版本 " + ver)
+        f.seek(off)
+        blob = f.read()
+        if not blob:
+            raise ValueError("索引偏移越界")
+    try:
+        raw = zlib.decompressobj().decompress(blob)
+    except Exception:
+        raw = blob
+    idx = _RPAUnpickler(io.BytesIO(raw)).load()
+    if not isinstance(idx, dict):
+        raise ValueError("索引结构不是 dict")
+    out = []
+    for name, chunks in idx.items():
+        if isinstance(name, bytes):
+            name = name.decode("utf-8", "replace")
+        for ch in (chunks if isinstance(chunks, (list, tuple)) else [chunks]):
+            if not isinstance(ch, (list, tuple)) or len(ch) < 2:
+                continue
+            try:
+                io_, ln = int(ch[0]), int(ch[1])
+            except Exception:
+                continue
+            cand = []
+            if key:
+                cand.append((io_ ^ key, ln ^ key))
+            cand.append((io_, ln))
+            for o, d in cand:
+                if 0 <= o < size and d > 0 and o + d <= size:
+                    out.append((str(name), o, d))
+                    break
+    return out, ver
+
+
+def _renpy_worker(apks, rpa_hits, out, do_tex, do_audio, do_generic):
+    """Ren'Py: 把 APK 里的 .rpa 落到临时文件再解索引, 按扩展名分类落到 贴图/音频/其他。
+    APK 外的裸 game/ 文件仍由通用媒体分支处理。"""
+    t0 = time.time()
+    zips, jobs = {}, []
+    stage = os.path.join(ROOT_OUT, ".rpa_stage_%d" % int(time.time()))
+    try:
+        for zp in apks:
+            try:
+                zips[zp] = zipfile.ZipFile(zp)
+            except Exception as e:
+                _log("打不开 %s: %r" % (os.path.basename(zp), e))
+        os.makedirs(stage, exist_ok=True)
+        with LOCK:
+            STATE["phase"] = "renpy_scan"
+            STATE["processed"] = 0
+            STATE["ok"] = STATE["fail"] = STATE["skip"] = 0
+        for zp in list(zips):
+            for inf in zips[zp].infolist():
+                if inf.is_dir():
+                    continue
+                if not inf.filename.lower().endswith(".rpa"):
+                    continue
+                lp = os.path.join(stage, _safe_name(os.path.basename(inf.filename)))
+                try:
+                    with open(lp, "wb") as f:
+                        with zips[zp].open(inf) as src:
+                            shutil.copyfileobj(src, f, 1 << 20)
+                    entries, ver = _renpy_rpa_index(lp)
+                    _log("RPA %s: %s · %d 条" % (os.path.basename(inf.filename), ver, len(entries)))
+                    jobs.append((lp, entries))
+                except BaseException as e:
+                    with LOCK:
+                        STATE["fail"] += 1
+                    _log("RPA 解析失败 %s: %r" % (os.path.basename(inf.filename), e))
+        total = sum(len(e) for _, e in jobs)
+        with LOCK:
+            STATE["phase"] = "renpy"
+            STATE["total"] = total
+        if not jobs:
+            _log("没有可读的 .rpa")
+            return
+        _log("Ren'Py 归档 %d 个, 共 %d 条, 开始提取 -> %s" % (len(jobs), total, out))
+        done = 0
+        for lp, entries in jobs:
+            with open(lp, "rb") as f:
+                for name, off, ln in entries:
+                    PAUSE_EVT.wait()
+                    done += 1
+                    low = name.lower()
+                    if low.endswith(LIB_IMG_EXT):
+                        cat = "贴图" if (do_tex or do_generic) else ""
+                    elif low.endswith(LIB_AUD_EXT) or low.endswith((".opus", ".flac")):
+                        cat = "音频" if (do_audio or do_generic) else ""
+                    elif low.endswith((".rpy", ".rpyc", ".txt", ".json", ".ttf", ".otf", ".webm", ".mp4", ".webp")):
+                        cat = "其他" if do_generic else ""
+                    else:
+                        cat = "其他" if do_generic else ""
+                    if not cat:
+                        with LOCK:
+                            STATE["skip"] += 1
+                            STATE["processed"] = done
+                        continue
+                    segs = [_safe_name(x) for x in name.replace("\\", "/").split("/") if x not in ("", ".", "..")]
+                    if not segs:
+                        with LOCK:
+                            STATE["skip"] += 1
+                            STATE["processed"] = done
+                        continue
+                    dst = os.path.join(out, cat, *segs)
+                    try:
+                        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                            with LOCK:
+                                STATE["skip"] += 1
+                        else:
+                            d = os.path.dirname(dst)
+                            if d:
+                                os.makedirs(d, exist_ok=True)
+                            f.seek(off)
+                            data = f.read(ln)
+                            with open(dst, "wb") as g:
+                                g.write(data)
+                            with LOCK:
+                                STATE["ok"] += 1
+                            if STATE["ok"] % 40 == 0:
+                                _log("提取中 %d/%d …" % (done, total))
+                    except BaseException as e:
+                        with LOCK:
+                            STATE["fail"] += 1
+                        _log("失败 %s: %r" % (name, e))
+                    with LOCK:
+                        STATE["processed"] = done
+                        STATE["cur"] = name
+        _register_project(out, STATE.get("task", ""))
+        _log("Ren'Py 完成: 成功 %d, 跳过 %d, 失败 %d, 耗时 %.1fs"
+             % (STATE["ok"], STATE["skip"], STATE["fail"], time.time() - t0))
+    except BaseException as e:
+        with LOCK:
+            STATE["error"] = str(e)
+        _log("Ren'Py 提取异常: %r" % e)
+        traceback.print_exc()
+    finally:
+        for zf in zips.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def _love_worker(apks, out, do_tex, do_audio, do_generic):
+    """Love2D 的 .love 本身就是个 zip(里面是 main.lua + 素材), 直接当内层包提图/音。"""
+    t0 = time.time()
+    zips, stage = {}, os.path.join(ROOT_OUT, ".love_stage_%d" % int(time.time()))
+    ok = skip = fail = 0
+    try:
+        for zp in apks:
+            try:
+                zips[zp] = zipfile.ZipFile(zp)
+            except Exception:
+                pass
+        os.makedirs(stage, exist_ok=True)
+        with LOCK:
+            STATE["phase"] = "love"
+            STATE["processed"] = STATE["total"] = 0
+        for zp in list(zips):
+            for inf in zips[zp].infolist():
+                if not inf.filename.lower().endswith(".love") or inf.is_dir():
+                    continue
+                lp = os.path.join(stage, _safe_name(os.path.basename(inf.filename)))
+                try:
+                    with open(lp, "wb") as f:
+                        with zips[zp].open(inf) as src:
+                            shutil.copyfileobj(src, f, 1 << 20)
+                    with zipfile.ZipFile(lp) as izf:
+                        tag = os.path.splitext(os.path.basename(inf.filename))[0]
+                        with LOCK:
+                            STATE["total"] += len(izf.infolist())
+                        _log("Love2D 包 %s: %d 条" % (tag, len(izf.infolist())))
+                        for i2 in izf.infolist():
+                            PAUSE_EVT.wait()
+                            if i2.is_dir() or i2.file_size <= 0:
+                                continue
+                            low = i2.filename.lower()
+                            if low.endswith(COCOS_IMG_EXT):
+                                cat = "贴图" if do_tex else ""
+                            elif low.endswith(COCOS_AUD_EXT):
+                                cat = "音频" if do_audio else ""
+                            else:
+                                cat = "其他" if do_generic else ""
+                            if not cat:
+                                skip += 1
+                                continue
+                            segs = [_safe_name(x) for x in i2.filename.replace("\\", "/").split("/")
+                                    if x not in ("", ".", "..")]
+                            dst = os.path.join(out, cat, ((tag + "__") if segs else tag) + segs[-1]) \
+                                if len(segs) == 1 else os.path.join(out, cat, tag + "__" + "__".join(segs))
+                            try:
+                                d = os.path.dirname(dst)
+                                if d:
+                                    os.makedirs(d, exist_ok=True)
+                                with izf.open(i2) as src, open(dst, "wb") as g:
+                                    shutil.copyfileobj(src, g, 1 << 20)
+                                ok += 1
+                            except BaseException as e:
+                                fail += 1
+                                _log("失败 %s: %r" % (i2.filename, e))
+                            with LOCK:
+                                STATE["processed"] += 1
+                except BaseException as e:
+                    fail += 1
+                    _log("Love2D 解包失败 %s: %r" % (os.path.basename(inf.filename), e))
+        with LOCK:
+            STATE["ok"], STATE["skip"], STATE["fail"] = ok, skip, fail
+        _log("Love2D 完成: 成功 %d, 跳过 %d, 失败 %d, 耗时 %.1fs" % (ok, skip, fail, time.time() - t0))
+    except BaseException as e:
+        with LOCK:
+            STATE["error"] = str(e)
+        _log("Love2D 异常: %r" % e)
+    finally:
+        for zf in zips.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 # ===================== 序列帧表 -> 视频 =====================

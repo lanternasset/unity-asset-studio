@@ -1,6 +1,6 @@
 # Unity Asset Studio
 
-**一个 APK，在你手机上把 Unity / Godot / RPG Maker 游戏里的贴图、精灵、音频全部抽出来。免 root、免电脑、免 Termux。**
+**一个 APK，在你手机上把 Unity / Godot / Cocos / Ren'Py / RPG Maker 游戏里的贴图、精灵、音频全部抽出来。免 root、免电脑、免 Termux。**
 
 **简体中文** | [English](README.md)
 
@@ -69,7 +69,7 @@
 
 | 功能 | 说明 |
 |---|---|
-| **APK 直解** | 自动识别 Unity / Godot / RPG Maker / 通用包，可读已安装应用或磁盘上的 APK |
+| **APK 直解** | 自动识别 Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用包（Unreal `.pak` 仅识别），可读已安装应用或磁盘上的 APK |
 | **纹理解码** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch，原生 C 实现，比纯 Python 快 90~150 倍 |
 | **容器格式** | PKM / PVR / KTX2（Basis UASTC） |
 | **音频** | AudioClip 原样提取；FSB5 容器经 vgmstream 解成 WAV |
@@ -92,6 +92,20 @@
 | ![](docs/screenshots/03-apk-select.png) | ![](docs/screenshots/04-apk-result.png) |
 
 素材库那张是真跑出来的：一趟 2,086 张贴图 + 2,081 个精灵 + 563 个音频。
+
+### 支持的引擎
+
+| 引擎 | 能拿到什么 | 深度 |
+|---|---|---|
+| **Unity**（Mono / IL2CPP） | Texture2D、Sprite、AudioClip；有 key 时解 AES-128 加密包 | 完整 |
+| **Godot 3 / 4** | `.stex` / `.ctex` 载荷、音频流、原始图片 | 完整 |
+| **Cocos Creator / Cocos2d-x** | `.plist` 图集按帧切开（trim 的帧贴回 sourceSize，旋转帧转回来），图片、音频 | 图集 |
+| **Ren'Py** | `.rpa` 归档（RPA-2.0 / 3.0 / 3.2）里的图片、音频、脚本、字体 | 归档 |
+| **RPG Maker MV / MZ** | 素材直搬 + `.rpgmvp` / `.png_` 解密，密钥自动找 | 完整 |
+| **Love2D** | `.love`（本质是 zip）里的图片与音频 | 归档 |
+| **Unreal**（`.pak`） | 引擎判定里会点名并给出 pak 数量，**本版不解包** | 仅识别 |
+
+表里没有的包仍然会走通用扫描，把包里现成的 png / jpg / webp / ogg / mp3 / m4a 全捡出来。
 
 ## 兼容矩阵
 

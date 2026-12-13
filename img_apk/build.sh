@@ -58,7 +58,7 @@ PY
 # 版本号唯一来源是 AndroidManifest；把它的 versionName 写进前端兜底值，
 # 免得 index.html 里留着一个过期的 '1.0.x'（浏览器直开或桥没起来时会露出来）
 python3 - <<'PY'
-import re
+import os, re
 man = open('AndroidManifest.xml', encoding='utf-8').read()
 vn = re.search(r'android:versionName="([^"]+)"', man).group(1)
 p = 'assets/www/index.html'
@@ -66,6 +66,14 @@ s = open(p, encoding='utf-8').read()
 s2 = re.sub(r"var APP_VER = '[^']*';", "var APP_VER = '%s';" % vn, s, count=1)
 if s2 != s:
     open(p, 'w', encoding='utf-8').write(s2)
+# 后端自己的 VERSION 也一起对齐(壳会用 UAL_VER 注入, 这里只修 Termux 兜底默认值)
+for _q in ('../img_tool/unity_img_tool.py', '../../build_embed/pyroot/unity_img_tool.py'):
+    if os.path.exists(_q):
+        _t = open(_q, encoding='utf-8').read()
+        _t2 = re.sub(r'VERSION = os\.environ\.get\("UAL_VER"\) or "[^"]*"',
+                     'VERSION = os.environ.get("UAL_VER") or "%s"' % vn, _t, count=1)
+        if _t2 != _t:
+            open(_q, 'w', encoding='utf-8').write(_t2)
 print('[sync] APP_VER =', vn)
 PY
 

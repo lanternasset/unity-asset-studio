@@ -1,6 +1,6 @@
 # Unity Asset Studio
 
-**One APK. Every texture, sprite and sound inside a Unity / Godot / RPG Maker game — pulled out on your phone. No root, no PC, no Termux.**
+**One APK. Every texture, sprite and sound inside a Unity / Godot / Cocos / Ren'Py / RPG Maker game — pulled out on your phone. No root, no PC, no Termux.**
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -69,7 +69,7 @@ Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints 
 
 | Feature | Notes |
 |---|---|
-| **APK direct extraction** | Detects Unity / Godot / RPG Maker / generic packages, from an installed app or an on-disk APK |
+| **APK direct extraction** | Detects Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic packages (Unreal `.pak` recognised, not unpacked), from an installed app or an on-disk APK |
 | **Texture decoding** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch in native C, 90–150× faster than pure Python |
 | **Container formats** | PKM / PVR / KTX2 (Basis UASTC) |
 | **Audio** | AudioClips dumped as-is; FSB5 containers decoded to WAV through vgmstream |
@@ -92,6 +92,20 @@ Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints 
 | ![](docs/screenshots/03-apk-select.png) | ![](docs/screenshots/04-apk-result.png) |
 
 The gallery shot is a real run: 2,086 textures + 2,081 sprites + 563 audio clips in one pass.
+
+### Supported engines
+
+| Engine | What comes out | Depth |
+|---|---|---|
+| **Unity** (Mono / IL2CPP) | Texture2D, Sprite, AudioClip; AES-128 encrypted bundles with a key | full |
+| **Godot 3 / 4** | `.stex` / `.ctex` payloads, audio streams, raw images | full |
+| **Cocos Creator / Cocos2d-x** | `.plist` atlases cut into individual frames (trimmed and rotated frames reconstructed to source size), images, audio | atlases |
+| **Ren'Py** | `.rpa` archives — RPA-2.0 / 3.0 / 3.2 — images, audio, scripts, fonts | archives |
+| **RPG Maker MV / MZ** | asset copy plus `.rpgmvp` / `.png_` decryption, key auto-detected | full |
+| **Love2D** | `.love` (a zip) images and audio | archives |
+| **Unreal** (`.pak`) | recognised and named in the engine readout; **not unpacked yet** | detect |
+
+Anything the engine table misses still falls through to a generic pass that pulls every ready-made png / jpg / webp / ogg / mp3 / m4a out of the package.
 
 ## Compatibility
 
