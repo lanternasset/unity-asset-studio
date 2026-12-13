@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.0.3.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.0.3.apk` — 67 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
 
@@ -25,7 +25,7 @@ The desktop tools (AssetStudio, UABE) are fine — they just want the game packa
 So the interpreter ships with the app:
 
 ```
-┌─ APK · 64 MB · arm64-v8a ──────────────────────────────┐
+┌─ APK · 67 MB · arm64-v8a ──────────────────────────────┐
 │  WebView UI                6 tabs · 中文 / English      │
 │  assets/runtime.zip  →  files/pyroot                   │
 │      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
@@ -47,7 +47,7 @@ This began as a Python script that ran inside Termux: `pkg install clang`, compi
 
 The decoder core got rewritten in C, vgmstream went behind a thread pool, and the same job dropped to 618 s. Still Termux in the background — `SIGSTOP`ped every ten seconds by the freezer, and a fresh `ModuleNotFoundError` every time a dependency moved.
 
-So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 64 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
+So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 67 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
 
 Same game: 30 min → 618 s → 93 s. It isn't a script anymore.
 

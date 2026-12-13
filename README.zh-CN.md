@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.0.3.apk` —— 64 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.0.3.apk` —— 67 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8 MB 运行时解压出来（1~2 秒），之后每次启动不到 1 秒。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -25,7 +25,7 @@
 所以解释器跟着 app 一起发：
 
 ```
-┌─ APK · 64 MB · arm64-v8a ──────────────────────────────┐
+┌─ APK · 67 MB · arm64-v8a ──────────────────────────────┐
 │  WebView 界面              6 个 Tab · 中文 / English    │
 │  assets/runtime.zip  →  files/pyroot                   │
 │      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
@@ -47,7 +47,7 @@
 
 后来解码核重写成 C，vgmstream 接进线程池，同样的活降到 618 秒。可 Termux 还在后台——每十秒被冻结机制 `SIGSTOP` 一次，依赖一更新就换着花样 `ModuleNotFoundError`。
 
-那就把依赖搬进 APK。CPython、Pillow、UnityPy、ffmpeg、vgmstream 和那个 C 解码核，现在就是 64 MB 的 app 本体。按官方文档那样把解释器 `Py_Initialize` 嵌进 App 进程，实机崩了三次才确认这条路是死的；改成从只读安装目录里 `exec` 解释器二进制，第一次就通了。
+那就把依赖搬进 APK。CPython、Pillow、UnityPy、ffmpeg、vgmstream 和那个 C 解码核，现在就是 67 MB 的 app 本体。按官方文档那样把解释器 `Py_Initialize` 嵌进 App 进程，实机崩了三次才确认这条路是死的；改成从只读安装目录里 `exec` 解释器二进制，第一次就通了。
 
 同一个游戏：30 分钟 → 618 秒 → 93 秒。它不再是一个脚本了。
 
