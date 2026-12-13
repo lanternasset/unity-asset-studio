@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.5"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.6"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4375,8 +4375,31 @@ def _apply_bundle_key(cfg):
         return "设置失败: %r" % (e,)
 
 
-def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc=True,
-                do_mesh=False, do_more=True):
+def _flag(cfg, key, default):
+    v = cfg.get(key, None)
+    return default if v is None else bool(v)
+
+
+def _kinds(cfg):
+    """前端勾选 -> 细粒度开关。
+    老的 misc(文本+字体) / more(组件+材质+着色器+动画) 两个粗开关仍然认,
+    没传细项时按粗开关展开, 免得旧页面或旧脚本一调就全关。"""
+    misc = cfg.get("misc", None)
+    more = cfg.get("more", None)
+    md = True if misc is None else bool(misc)
+    mr = True if more is None else bool(more)
+    return {
+        "do_text": _flag(cfg, "text", md),
+        "do_font": _flag(cfg, "font", md),
+        "do_mono": _flag(cfg, "mono", mr),
+        "do_mat": _flag(cfg, "mat", mr),
+        "do_shader": _flag(cfg, "shader", mr),
+        "do_clip": _flag(cfg, "clip", mr),
+    }
+
+
+def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_mesh=False,
+                do_text=True, do_font=True, do_mono=True, do_mat=True, do_shader=True, do_clip=True):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4466,7 +4489,8 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
 
         if _boot_unitypy():
             _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env,
-                    do_misc=do_misc, do_mesh=do_mesh, do_more=do_more)
+                    do_mesh=do_mesh, do_text=do_text, do_font=do_font, do_mono=do_mono,
+                    do_mat=do_mat, do_shader=do_shader, do_clip=do_clip)
         if cnt["image"] or cnt["audio"] or cnt["video"]:
             _log("汇总: 直读媒体 图 %d / 音 %d / 视频 %d, 另有引擎内导出见上" %
                  (cnt["image"], cnt["audio"], cnt["video"]))
@@ -4914,8 +4938,9 @@ def _apply_speed(prof):
     return max(1, sj)
 
 
-def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None, do_misc=True,
-            do_mesh=False, do_more=True):
+def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
+            do_mesh=False, do_text=True, do_font=True, do_mono=True, do_mat=True,
+            do_shader=True, do_clip=True):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -4932,15 +4957,20 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             dirs["Sprite"] = os.path.join(out, "Sprite")
         if do_audio:
             dirs["AudioClip"] = os.path.join(out, "音频")
-        if do_misc:
+        # 每一项都能单独关: 有人只要贴图, 有人只要配置表, 别逼他全跑一遍
+        if do_text:
             dirs["TextAsset"] = os.path.join(out, "文本")
+        if do_font:
             dirs["Font"] = os.path.join(out, "字体")
         if do_mesh:
             dirs["Mesh"] = os.path.join(out, "模型")
-        if do_more:
+        if do_mono:
             dirs["MonoBehaviour"] = os.path.join(out, "组件")
+        if do_mat:
             dirs["Material"] = os.path.join(out, "材质")
+        if do_shader:
             dirs["Shader"] = os.path.join(out, "着色器")
+        if do_clip:
             dirs["AnimationClip"] = os.path.join(out, "动画")
         for d in dirs.values():
             os.makedirs(d, exist_ok=True)
@@ -6895,10 +6925,10 @@ class Handler(BaseHTTPRequestHandler):
             do_audio = bool(cfg.get("audio", True))
             do_decode = bool(cfg.get("decode", True))
             do_generic = bool(cfg.get("generic", True))
-            do_misc = bool(cfg.get("misc", True))
+            kinds = _kinds(cfg)
             do_mesh = bool(cfg.get("mesh", False))
-            do_more = bool(cfg.get("more", True))
-            if not (do_tex or do_sprite or do_audio or do_generic or do_misc or do_mesh or do_more):
+            if not (do_tex or do_sprite or do_audio or do_generic or do_mesh
+                    or any(kinds.values())):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
             with LOCK:
@@ -6908,9 +6938,8 @@ class Handler(BaseHTTPRequestHandler):
                     "out_dir": out, "cfg": cfg, "mode": "apk", "scan_items": []})
             PAUSE_EVT.set()
             threading.Thread(target=_apk_worker,
-                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc,
-                                   do_mesh, do_more),
-                             daemon=True).start()
+                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
+                             kwargs=dict(kinds, do_mesh=do_mesh), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
         if not self.path.startswith("/api/run"):
@@ -6932,9 +6961,8 @@ class Handler(BaseHTTPRequestHandler):
         do_sprite = bool(cfg.get("sprite", EXPORT_SPRITE))
         do_audio = bool(cfg.get("audio", EXPORT_AUDIO))
         do_decode = bool(cfg.get("adecode", AUDIO_DECODE))
-        do_misc = bool(cfg.get("misc", True))
+        kinds = _kinds(cfg)
         do_mesh = bool(cfg.get("mesh", False))
-        do_more = bool(cfg.get("more", True))
         resume_flag = bool(cfg.get("resume", True))
         speed = str(cfg.get("speed") or "normal")
         if speed not in SPEED_PROFILES:
@@ -6951,8 +6979,7 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_worker,
                          args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         kwargs={"do_misc": do_misc, "do_mesh": do_mesh, "do_more": do_more},
-                         daemon=True).start()
+                         kwargs=dict(kinds, do_mesh=do_mesh), daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 

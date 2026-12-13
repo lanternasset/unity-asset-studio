@@ -4,6 +4,21 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.6] — 2026-12-14 · beta
+
+Every asset class is its own checkbox. No more "components / materials / shaders / clips" as one lump.
+
+### Ten toggles, nothing bundled
+`贴图` `Sprite` `音频` `FSB5→WAV` `包内现成媒体` `文本` `字体` `组件` `材质` `着色器` `动画` `模型`
+
+- `文本` and `字体` split out of `misc`; `组件` `材质` `着色器` `动画` split out of `more`
+- the backend takes `text / font / mono / mat / shader / clip` per key, and `_worker` only creates the output folders for what was actually checked — verified: asking for texture + sprite + audio + text + mono creates exactly `贴图 Sprite 音频 文本 组件`, and `材质/着色器/动画/字体` are never created
+- **backwards compatible**: no `text` key → falls back to `misc`; no `mono` key → falls back to `more`. A script written against beta.5 that posts `{"misc": false}` still turns off exactly text + font, nothing else
+- a fine-grained key beats the coarse one: `{"more": false, "mono": true}` gives you MonoBehaviour only
+
+### Verified
+7 assertions: empty cfg → all on; `text:false` → only text off; `misc:false` → text+font off, the rest on; `more:false` → the four off; `more:false + mono:true` → mono wins; all off → the "至少勾选一项" guard fires; plus a real `_worker` run against an empty environment listing the created folders. `ast.parse` and `node --check` clean.
+
 ## [1.2.0-beta.5] — 2026-12-14 · beta
 
 Four asset types that used to be invisible: MonoBehaviour, Material, Shader, AnimationClip. Asset coverage goes from 6 of 11 to 10 of 11.

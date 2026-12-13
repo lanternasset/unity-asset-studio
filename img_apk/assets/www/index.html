@@ -174,9 +174,19 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="a-generic" checked> 直读包内现成图片/音频/视频</label>
   </div>
   <div class="row">
-    <label class="chk"><input type="checkbox" id="a-misc" checked> 文本 TextAsset / 字体 Font</label>
+    <label class="chk"><input type="checkbox" id="a-text" checked> 文本 TextAsset</label>
+    <label class="chk"><input type="checkbox" id="a-font" checked> 字体 Font</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="a-mono" checked> 组件 MonoBehaviour</label>
+    <label class="chk"><input type="checkbox" id="a-mat" checked> 材质 Material</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="a-shader" checked> 着色器 Shader</label>
+    <label class="chk"><input type="checkbox" id="a-clip" checked> 动画 AnimationClip</label>
+  </div>
+  <div class="row">
     <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（OBJ，较慢）</label>
-    <label class="chk"><input type="checkbox" id="a-more" checked> 组件 / 材质 / 着色器 / 动画</label>
   </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
@@ -221,9 +231,19 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="audio"> 音频 AudioClip</label>
   </div>
   <div class="row">
-    <label class="chk"><input type="checkbox" id="misc" checked> 文本 TextAsset / 字体 Font</label>
+    <label class="chk"><input type="checkbox" id="text" checked> 文本 TextAsset</label>
+    <label class="chk"><input type="checkbox" id="font" checked> 字体 Font</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="mono" checked> 组件 MonoBehaviour</label>
+    <label class="chk"><input type="checkbox" id="mat" checked> 材质 Material</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="shader" checked> 着色器 Shader</label>
+    <label class="chk"><input type="checkbox" id="clip" checked> 动画 AnimationClip</label>
+  </div>
+  <div class="row">
     <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（OBJ，较慢）</label>
-    <label class="chk"><input type="checkbox" id="more" checked> 组件 / 材质 / 着色器 / 动画</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -424,7 +444,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.5';
+var APP_VER = '1.2.0-beta.6';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1049,8 +1069,12 @@ async function run(){
     sprite: document.getElementById('sprite').checked,
     audio: document.getElementById('audio').checked,
     adecode: document.getElementById('adecode').checked,
-    misc: document.getElementById('misc').checked,
-    more: document.getElementById('more').checked,
+    text: document.getElementById('text').checked,
+    font: document.getElementById('font').checked,
+    mono: document.getElementById('mono').checked,
+    mat: document.getElementById('mat').checked,
+    shader: document.getElementById('shader').checked,
+    clip: document.getElementById('clip').checked,
     mesh: document.getElementById('mesh').checked,
     speed: SPEED,
     resume: true
@@ -1571,8 +1595,12 @@ async function apkStart(){
     audio: document.getElementById('a-audio').checked,
     decode: document.getElementById('a-decode').checked,
     generic: document.getElementById('a-generic').checked,
-    misc: document.getElementById('a-misc').checked,
-    more: document.getElementById('a-more').checked,
+    text: document.getElementById('a-text').checked,
+    font: document.getElementById('a-font').checked,
+    mono: document.getElementById('a-mono').checked,
+    mat: document.getElementById('a-mat').checked,
+    shader: document.getElementById('a-shader').checked,
+    clip: document.getElementById('a-clip').checked,
     mesh: document.getElementById('a-mesh').checked,
     bundle_key: (document.getElementById('a-key') || {}).value || '',
     speed: SPEED
@@ -2007,7 +2035,12 @@ setInterval(async ()=>{
  "·音频": "· audio",
  "文本 TextAsset / 字体 Font": "TextAsset / Font",
  "模型 Mesh（OBJ，较慢）": "Mesh → OBJ (slower)",
- "组件 / 材质 / 着色器 / 动画": "Components / materials / shaders / clips",
+ "文本 TextAsset": "TextAsset",
+ "字体 Font": "Font",
+ "组件 MonoBehaviour": "MonoBehaviour",
+ "材质 Material": "Material",
+ "着色器 Shader": "Shader",
+ "动画 AnimationClip": "AnimationClip",
  "Godot 提取中…": "Extracting Godot…",
  "Cocos 图集切帧中…": "Cutting Cocos atlas…",
  "Ren'Py · 解析归档索引…": "Ren'Py · reading archive index…",
