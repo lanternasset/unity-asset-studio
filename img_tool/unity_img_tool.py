@@ -6021,9 +6021,9 @@ def main():
         server.allow_reuse_address = True
     except Exception:
         pass
-    print("Unity 素材导出后端 v" + VERSION)
-    print("浏览器打开: http://localhost:%d" % PORT)
-    print("API 端口: %d (可用 UAL_PORT 指定)" % PORT)
+    print("Unity Asset Studio backend v" + VERSION)
+    print("Open in browser: http://localhost:%d" % PORT)
+    print("API port: %d (override with UAL_PORT)" % PORT)
     # 端口已 listen, 先在后台把 UnityPy 预热好; 期间界面照常可连, 不影响 /api/status
     threading.Thread(target=_boot_unitypy, daemon=True).start()
     try:

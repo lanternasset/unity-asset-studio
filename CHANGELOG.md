@@ -4,6 +4,21 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.5] — 2026-12-14
+
+### Fixed
+- **Three floating buttons stayed Chinese in English mode.** `授权写入公共存储` / `启动日志` / `自检` are injected by `MainActivity.injectHints()`, and their text existed only in the *attribute* dictionary (`ENA`, used for `placeholder`/`title`), never in the text-node dictionary (`EN`). The periodic `trDOM` pass therefore had no key to match. Added, plus `自检中…`, `取不到日志: `, `读取失败: ` and the no-log line.
+- **Runtime strings glued around a number or path were never translated.** `tr()` matches whole strings, so `输出: /storage/...` and `输出: /storage/.../<任务名>_视频/...` fell through. Added `SUB` rules for `输出: `, `出错: `, `请求失败: `, `读取失败: `, `<任务名>`, `先点「选择 APK」`.
+- **The frame-sheet description was untranslated.** A `<span id="ffmpegTip">` split the paragraph into two text nodes, so the paragraph's dictionary key never matched the first node.
+- **The log viewer used a system `alert()`.** On a Chinese-locale device the WebView prepends its own chrome — `网址为"file://"的网页显示：` — which no page can control. Log output now goes through a self-drawn modal (`ualShowText`) with a title we own.
+
+### Changed
+- **Language source is unified.** `selfcheck_panel.js` read only `localStorage`; it now asks `AppBridge.lang()` first, same as the main page. A panel that disagreed with the page could write Chinese back over the `自检` button.
+- **Backend log lines are English** — `Unity Asset Studio backend v1.0.5`, `Open in browser: …`, `API port: … (override with UAL_PORT)`, and `[PASS] write/read PNG` in the self-check. Runtime repacked, `RT_STAMP` → `r20`.
+
+### Still Chinese on purpose
+Folder names that exist on disk — `贴图`, `Sprite`, `音频`, `_替换`, `_视频` — stay as they are in paths and notes. Translating them would break copy-paste of a real path. In English mode they are annotated, e.g. `贴图 (textures)`.
+
 ## [1.0.4] — 2026-12-14
 
 ### Fixed

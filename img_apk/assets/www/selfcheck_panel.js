@@ -13,7 +13,17 @@
   function lang() {
     try {
       var q = (location.search.match(/[?&]lang=(en|zh)/) || [])[1];
-      var v = q || localStorage.getItem('ual_lang');
+      if (q === 'en' || q === 'zh') return q;
+    } catch (e) {}
+    // 与主页面同源：语言存在 SharedPreferences 里，localStorage 只是备份
+    try {
+      if (window.AppBridge && AppBridge.lang) {
+        var a = AppBridge.lang();
+        if (a === 'en' || a === 'zh') return a;
+      }
+    } catch (e) {}
+    try {
+      var v = localStorage.getItem('ual_lang');
       if (v === 'en' || v === 'zh') return v;
     } catch (e) {}
     try {

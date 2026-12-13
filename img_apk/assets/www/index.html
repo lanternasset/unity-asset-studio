@@ -411,7 +411,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.0.4';
+var APP_VER = '1.0.5';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1700,6 +1700,7 @@ setInterval(async ()=>{
  "扫描贴图清单": "Scan texture list",
  "统一转 RGBA32（推荐，避开 Alpha8/RGB24 通道错配）": "Convert to RGBA32 (recommended — avoids Alpha8/RGB24 channel mismatch)",
  "执行替换并另存": "Replace and save as new",
+ "把横向/网格排列的序列帧表按「列 × 行」逐格切开，多张表按选择顺序首尾相接拼成一条 MP4；帧尺寸以第一帧为准，其余贴到统一画布。音频可挂 mp3/ogg/m4a/wav，时长与视频对齐（取较短者）。文件需放在公共存储（/storage/emulated/0 下）才能被后端读取。": "Slices horizontally/grid-arranged frame sheets cell by cell (columns × rows) and concatenates multiple sheets in pick order into one MP4; the first frame sets the size and the rest are pasted onto a unified canvas. Audio accepts mp3/ogg/m4a/wav and is trimmed to the shorter length. Files must live under public storage (/storage/emulated/0) so the backend can read them.",
  "流程：先扫描列出贴图 → 在要改的那行填新 PNG 的绝对路径 → 执行替换，产物另存到 /storage/emulated/0/<任务名>_替换/，不覆盖原始包。未压缩图可直接回写；ASTC/ETC/DXT 压缩编码在手机端不可用。": "Flow: scan to list textures → type the absolute path of a new PNG in the row you want to change → run. Output goes to /storage/emulated/0/<task>_替换/, the original package is never touched. Uncompressed textures can be written back; ASTC/ETC/DXT re-encoding is not available on-device.",
  "资源目录（含 data/img/audio 的解包目录，可套多层）": "Source dir (unpacked dir that contains data/img/audio; nesting is fine)",
  "任务名（本次解密产物文件夹名，必填，避免多次解密互相覆盖）": "Task name (required — each decryption gets its own folder, so runs never overwrite each other)",
@@ -1737,7 +1738,15 @@ setInterval(async ()=>{
  "清空日志": "Clear log",
  "复制日志": "Copy log",
  "跳到最新 ↓": "Jump to latest ↓",
- "说明：单个素材失败会自动跳过，不中断整体流程；导出输出保存在 /storage/emulated/0/<任务名>/ 下，分「贴图」「Sprite」「音频」子目录。音频先按原始格式落盘，FSB5 容器需另行解码。": "Note: a failed asset is skipped without stopping the run. Output goes to /storage/emulated/0/<task>/ with three subfolders — 贴图 (textures), Sprite, 音频 (audio); those folder names stay Chinese on disk. Audio is saved in its original format first, and FSB5 containers need a separate decode."
+ "说明：单个素材失败会自动跳过，不中断整体流程；导出输出保存在 /storage/emulated/0/<任务名>/ 下，分「贴图」「Sprite」「音频」子目录。音频先按原始格式落盘，FSB5 容器需另行解码。": "Note: a failed asset is skipped without stopping the run. Output goes to /storage/emulated/0/<task>/ with three subfolders — 贴图 (textures), Sprite, 音频 (audio); those folder names stay Chinese on disk. Audio is saved in its original format first, and FSB5 containers need a separate decode.",
+ "授权写入公共存储": "Grant write to storage",
+ "启动日志": "Startup log",
+ "自检": "Self-check",
+ "自检中…": "Self-checking…",
+ "取不到日志: ": "Cannot read log: ",
+ "读取失败: ": "Read failed: ",
+ "还没有日志（后端没跑到写日志那一步）": "No log yet — the backend never reached the point of writing one",
+ "关闭": "Close",
 };
   var ENA = {
  "/storage/emulated/0/解析": "/storage/emulated/0/unpacked",
@@ -1784,6 +1793,13 @@ setInterval(async ()=>{
 
   /* 子串规则：先跑，处理拼接句里的碎片 */
   var SUB = [
+    [/输出: /g, "Output: "],
+    [/解出目录: /g, "Output: "],
+    [/<任务名>/g, "<task name>"],
+    [/出错: /g, "Error: "],
+    [/请求失败: /g, "Request failed: "],
+    [/读取失败: /g, "Read failed: "],
+    [/先点「选择 APK」/g, "Tap 「Pick APK」 first"],
     [/ · 压缩纹理解出 /g, " · compressed decoded "],
     [/ · 待转译 /g, " · pending re-encode "],
     [/ · 音频/g, " · audio "],
@@ -2035,6 +2051,34 @@ setInterval(async ()=>{
     for (var i = 0; i < metas.length; i++) {}
     trDOM(document.body);
   }
+
+  // 日志等长文本用前端模态展示：系统 alert 的标题是 WebView 自己的 chrome
+  // （中文系统下会冒出一行「网址为"file://"的网页显示：」），换成自绘的才可控
+  window.ualShowText = function (title, text) {
+    try {
+      var old = document.getElementById("ualTextPanel");
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      var mask = document.createElement("div");
+      mask.id = "ualTextPanel";
+      mask.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.74);display:flex;align-items:center;justify-content:center;padding:16px";
+      var card = document.createElement("div");
+      card.style.cssText = "width:100%;max-width:600px;max-height:80vh;background:#14181d;border:1px solid rgba(255,255,255,.13);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65)";
+      var head = document.createElement("div");
+      head.style.cssText = "padding:14px 16px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,.08);font:600 15px -apple-system,system-ui,sans-serif;color:#e8ecef";
+      var tt = document.createElement("span"); tt.textContent = tr(title);
+      var cl = document.createElement("span"); cl.textContent = (LANG === "en" ? "Close" : "关闭");
+      cl.style.cssText = "font:13px sans-serif;color:#6fb1ff;padding:4px 8px;cursor:pointer";
+      cl.onclick = function () { if (mask.parentNode) mask.parentNode.removeChild(mask); };
+      head.appendChild(tt); head.appendChild(cl);
+      var body = document.createElement("div");
+      body.style.cssText = "padding:12px 14px 18px;overflow:auto;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.65;color:#c8d0d8;white-space:pre-wrap;word-break:break-all";
+      body.textContent = String(text || "");
+      card.appendChild(head); card.appendChild(body);
+      mask.appendChild(card);
+      mask.onclick = function (e) { if (e.target === mask && mask.parentNode) mask.parentNode.removeChild(mask); };
+      document.body.appendChild(mask);
+    } catch (e) { try { alert(text); } catch (e2) {} }
+  };
 
   window.toggleLang = function () {
     var next = (LANG === "en") ? "zh" : "en";

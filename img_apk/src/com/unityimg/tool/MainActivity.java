@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r19";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r20";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -453,7 +453,10 @@ public class MainActivity extends Activity {
           .append("g.style.cssText='position:fixed;right:12px;bottom:58px;z-index:9999;padding:8px 12px;")
           .append("border-radius:20px;background:rgba(120,120,130,.35);color:#e6e8ea;font:12px sans-serif;")
           .append("border:1px solid rgba(255,255,255,.18)';")
-          .append("g.onclick=function(){try{alert(AppBridge.showLog());}catch(e){alert('取不到日志: '+e);}};")
+          .append("g.onclick=function(){try{var t=AppBridge.showLog();")
+          .append("if(window.ualShowText){window.ualShowText('启动日志',t);}else{alert(t);}}")
+          .append("catch(e){if(window.ualShowText){window.ualShowText('启动日志',''+e);}")
+          .append("else{alert('取不到日志: '+e);}}};")
           .append("document.body.appendChild(g);}");
         js.append("if(!document.getElementById('ualChkBtn')){")
           .append("var c=document.createElement('div');c.id='ualChkBtn';c.textContent='自检';")
