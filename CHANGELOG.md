@@ -4,6 +4,16 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.6] — 2026-12-14
+
+### Added
+- **AES-128 AssetBundle decryption.** UnityPy has supported `set_assetbundle_decrypt_key()` for a while; the app never exposed it, so every encrypted bundle from a Chinese Unity title died on `The BundleFile is encrypted, but no key was provided!`. The **APK 直解** tab now takes a 16-byte key — 32 hex characters or 16 raw characters — and hands it to UnityPy before the run. Key parsing is tested for hex, ASCII, empty and wrong-length input.
+- Encryption failures now say what to do: no key → "fill the 16-byte key above"; key present but the bundle still won't open → "the key is wrong, or this bundle uses UnityCN's private scheme rather than plain AES-128". The English UI gets its own line for the same error.
+
+### Notes / 说明
+- This covers **standard encrypted AssetBundles** only. UnityCN (Unity China's `UnityCN` obfuscation with its own header and index) is a different scheme and is still unsupported — that is the next compatibility target, not this release.
+- `RT_STAMP` → `r21`.
+
 ## [1.0.5] — 2026-12-14
 
 ### Fixed

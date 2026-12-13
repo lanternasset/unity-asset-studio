@@ -156,6 +156,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   <div class="row">
     <button class="ghost" id="a-pick" onclick="apkPick()">用文件管理器选 APK</button>
   </div>
+  <label>加密 Key（可选，AES-128 的 16 字节）</label>
+  <input type="text" id="a-key" placeholder="32 位 hex 或 16 个字符，留空 = 包没加密">
+  <div class="tip" style="margin-top:-4px">国内不少 Unity 手游的 AssetBundle 带 AES-128 加密。填对 key 才能解开，否则只会报「encrypted, but no key」。</div>
   <label>任务名（输出文件夹名，留空取 APK 文件名）</label>
   <input type="text" id="a-name" placeholder="留空 = APK 文件名" oninput="refreshApkPreview()">
   <div class="outprev" id="a-outprev">输出: /storage/emulated/0/&lt;任务名&gt;</div>
@@ -411,7 +414,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.0.5';
+var APP_VER = '1.0.6';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1540,6 +1543,7 @@ async function apkStart(){
     audio: document.getElementById('a-audio').checked,
     decode: document.getElementById('a-decode').checked,
     generic: document.getElementById('a-generic').checked,
+    bundle_key: (document.getElementById('a-key') || {}).value || '',
     speed: SPEED
   };
   document.getElementById('a-go').disabled = true;
@@ -1739,6 +1743,9 @@ setInterval(async ()=>{
  "复制日志": "Copy log",
  "跳到最新 ↓": "Jump to latest ↓",
  "说明：单个素材失败会自动跳过，不中断整体流程；导出输出保存在 /storage/emulated/0/<任务名>/ 下，分「贴图」「Sprite」「音频」子目录。音频先按原始格式落盘，FSB5 容器需另行解码。": "Note: a failed asset is skipped without stopping the run. Output goes to /storage/emulated/0/<task>/ with three subfolders — 贴图 (textures), Sprite, 音频 (audio); those folder names stay Chinese on disk. Audio is saved in its original format first, and FSB5 containers need a separate decode.",
+ "加密 Key（可选，AES-128 的 16 字节）": "Encryption key (optional, AES-128, 16 bytes)",
+ "32 位 hex 或 16 个字符，留空 = 包没加密": "32 hex chars or 16 characters; empty = not encrypted",
+ "国内不少 Unity 手游的 AssetBundle 带 AES-128 加密。填对 key 才能解开，否则只会报「encrypted, but no key」。": "Many Chinese Unity titles ship AES-128 encrypted AssetBundles. With the right key they open; without it you only get 「encrypted, but no key」.",
  "授权写入公共存储": "Grant write to storage",
  "启动日志": "Startup log",
  "自检": "Self-check",
@@ -1909,6 +1916,7 @@ setInterval(async ()=>{
     [/^25 秒没连上，命令是发出去了的（返回 (.*)），但 Termux 那边没把它跑起来。[\s\S]*$/, "No connection after 25 s. The command was sent (returned $1) but Termux never ran it.\n\nAlmost always this means \"external command\" is off in Termux, so the command is dropped.\n\nFix it, then:\n1) swipe Termux away from recents (fully close)\n2) reopen Termux and paste the fix command\n3) close and reopen once more, then tap Start backend again"],
     [/^Termux 里的后端还是 (.*)，没有 APK 直解接口。[\s\S]*$/, "The backend in Termux is still $1 and has no APK direct-extraction API.\nUpdate the backend to v0.9.5-test or newer and retry."],
     [/^请求失败：后端未连接或无 \/api\/apk 接口（后端版本 (.*)）$/, "Request failed: backend offline or no /api/apk endpoint (backend version $1)"],
+    [/^The BundleFile is encrypted, but no key was provided!/, "This AssetBundle is AES-encrypted. Fill in the 16-byte key in the field above and run again."],
     [/^后端太旧（(.*)），没有残留检测接口。[\s\S]*$/, "Backend too old ($1) — no leftover-check API.\nUpdate ~/unity_img_tool.py to v0.9.14-test or newer."],
     [/^当前壳版本不支持文件选择，请更新 APK$/, "This shell build does not support file picking — update the APK"],
     [/^当前壳版本不支持分享，请更新 APK$/, "This shell build does not support sharing — update the APK"],

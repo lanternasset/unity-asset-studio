@@ -28,7 +28,7 @@ A clone has no `img_apk/libs/` and no `img_apk/assets/runtime.zip`, because `.gi
 
 ```bash
 mkdir -p /tmp/uas && cd /tmp/uas
-unzip -o ~/Download/UnityAssetStudio-1.0.5.apk 'lib/arm64-v8a/*' 'assets/runtime.zip'
+unzip -o ~/Download/UnityAssetStudio-1.0.6.apk 'lib/arm64-v8a/*' 'assets/runtime.zip'
 
 cp -r /tmp/uas/lib                    <repo>/img_apk/          # → img_apk/lib/arm64-v8a/
 cp /tmp/uas/assets/runtime.zip        <repo>/img_apk/assets/
@@ -53,7 +53,7 @@ cp build.env.example build.env     # or export the variables below
 ```bash
 export ANDROID_HOME=$HOME/android-sdk
 KS=/path/to/release.jks KS_ALIAS=uas KS_PASS=... KEY_PASS=... \
-  APP_VER=1.0.5 OUT=UnityAssetStudio-1.0.5.apk bash build.sh
+  APP_VER=1.0.5 OUT=UnityAssetStudio-1.0.6.apk bash build.sh
 ```
 
 The script runs seven stages:
@@ -74,8 +74,8 @@ Verify a build:
 
 ```bash
 BT=$ANDROID_HOME/build-tools/33.0.3
-$BT/apksigner verify --print-certs UnityAssetStudio-1.0.5.apk
-$BT/zipalign -c 4 UnityAssetStudio-1.0.5.apk && echo aligned
+$BT/apksigner verify --print-certs UnityAssetStudio-1.0.6.apk
+$BT/zipalign -c 4 UnityAssetStudio-1.0.6.apk && echo aligned
 ```
 
 ## Native libraries

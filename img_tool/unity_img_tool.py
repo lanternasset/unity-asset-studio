@@ -4319,9 +4319,41 @@ def _godot_worker(apks, out, do_tex, do_audio, do_generic):
             STATE["done"] = True
 
 
+# 加密 AssetBundle 的 AES 密钥（16 字节）。UnityPy 早就支持，但一直没人接到界面上，
+# 结果是国内大量 UnityCN / AES 加密的包在这里只会吐一句英文报错。
+BUNDLE_KEY = None
+
+
+def _apply_bundle_key(cfg):
+    """把配置里的 bundle_key 交给 UnityPy；返回错误字符串，成功返回空串。"""
+    global BUNDLE_KEY
+    k = str((cfg or {}).get("bundle_key") or "").strip()
+    if not k:
+        return ""
+    hx = k.replace(" ", "").replace("0x", "").replace("0X", "").replace("-", "")
+    if re.fullmatch(r"[0-9a-fA-F]{32}", hx):
+        raw = bytes.fromhex(hx)
+    else:
+        raw = k.encode("utf-8", "surrogateescape")
+    if len(raw) != 16:
+        return "key 要 16 字节（32 位 hex 或 16 个字符），现在是 %d 字节" % len(raw)
+    try:
+        from UnityPy.helpers.ArchiveStorageManager import set_assetbundle_decrypt_key
+        set_assetbundle_decrypt_key(raw)
+        BUNDLE_KEY = hx.lower() if len(k) >= 32 else k
+        return ""
+    except Exception as e:
+        return "设置失败: %r" % (e,)
+
+
 def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
+    _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
+    if _kerr:
+        _log("加密 key: " + _kerr)
+    elif BUNDLE_KEY is not None:
+        _log("加密 key: 已载入（16 字节），可尝试打开 AES 加密的 AssetBundle")
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
     _apply_speed(_prof)
     if _prof != "normal":
@@ -4396,10 +4428,18 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
                  (cnt["image"], cnt["audio"], cnt["video"]))
         _log("APK 直解结束, 总耗时 %.1fs" % (time.time() - t0))
     except BaseException as e:
+        msg = str(e)
+        if "encrypted" in msg.lower() and "key" in msg.lower():
+            # UnityPy 原文是 "The BundleFile is encrypted, but no key was provided!"
+            # 这是目前国内包最常撞的一堵墙，得说清楚下一步做什么
+            if BUNDLE_KEY is None:
+                msg += "（这个包是 AES 加密的 AssetBundle：在上面的「加密 Key」里填 16 字节密钥再跑）"
+            else:
+                msg += "（key 已填但解不开：key 不对，或者这个包用的是 UnityCN 私有加密而不是标准 AES-128）"
         with LOCK:
-            STATE["error"] = str(e)
+            STATE["error"] = msg
             STATE["done"] = True
-        _log("APK 直解异常: " + str(e))
+        _log("APK 直解异常: " + msg)
         traceback.print_exc()
     finally:
         with LOCK:
@@ -5607,6 +5647,7 @@ class Handler(BaseHTTPRequestHandler):
             d["prefix"] = sys.prefix
             d["caps"] = ["apk", "apps", "etc", "astc", "pvrtc", "bc", "atc",
                          "crunch", "ktx2", "pkm", "pvr"]
+            d["bundle_key"] = BUNDLE_KEY is not None
             d["unitypy"] = {"ok": bool(_boot_unitypy()), "err": UNITYPY_ERR}
             d["native"] = {"on": NATIVE["lib"] is not None, "err": NATIVE["err"],
                            "lib": NATIVE.get("path") or "",

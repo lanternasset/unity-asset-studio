@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r20";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r21";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
