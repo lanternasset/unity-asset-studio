@@ -4,6 +4,16 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.2] — 2026-12-14
+
+### Added
+- **Real launcher icon.** Five densities (48/72/96/144/192) of a dark tile with a green folder and three texture sheets. The old one was a 706-byte yellow folder that matched nothing.
+
+### Fixed
+- **The header version was hard-coded in the page.** `index.html` carried `const APP_VER = '0.9.35'`, so 1.0.x installs still printed `v0.9.35-test` no matter what the APK said. `AppBridge.versionName()` now hands the WebView the real `versionName`, and the `-test` suffix is gone.
+- **Embedded installs were told to go use Termux.** The offline banner, its button ("唤醒 Termux 并启动"), the "copy start command" / "open Termux" buttons and the sprite-to-video tip (`pkg install ffmpeg`) all belong to the Termux era. In an embedded build the banner now reads "内置后端没起来" with a "重新拉起后端" button that calls `startBackend()` directly, and the Termux-only buttons are hidden.
+- Another leftover name: an `alert()` still asked the user to let "素材导出解密" run Termux commands.
+
 ## [1.0.1] — 2026-12-14
 
 ### Fixed

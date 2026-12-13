@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.1-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.2-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.0.1.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.0.2.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
 
@@ -93,7 +93,7 @@ The gallery shot is a real run: 2,086 textures + 2,081 sprites + 563 audio clips
 
 ## Usage
 
-1. Open the app. The header turns green with `v1.0.1` once the backend is up (usually < 1 s).
+1. Open the app. The header turns green with `v1.0.2` once the backend is up (usually < 1 s).
 2. **APK 直解** tab → pick a package → name the task → tick what you want → start.
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
@@ -122,7 +122,7 @@ Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the
 ```bash
 cd img_apk
 cp build.env.example build.env        # point at your SDK
-APP_VER=1.0.1 bash build.sh
+APP_VER=1.0.2 bash build.sh
 ```
 
 The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio.

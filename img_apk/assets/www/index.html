@@ -123,12 +123,12 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 </div>
 
 <div class="warnbar" id="warnbar">
-  后端未连接。点下面的按钮让壳自己拉起 Termux 里的后端，不用再手打命令。
+  <span id="warnText">后端未连接。点下面的按钮让壳自己拉起 Termux 里的后端，不用再手打命令。</span>
   <br><button onclick="bootBackend()" id="btn-boot">唤醒 Termux 并启动</button>
-  <div style="font-size:12px;color:var(--sub);margin-top:6px;line-height:1.5">点它会自动跳到 Termux、把后端拉起来、再切回来。屏幕闪一下是正常的。</div>
-  <button class="ghost" onclick="copyStartCmd()">复制启动命令</button>
+  <div id="warnSub" style="font-size:12px;color:var(--sub);margin-top:6px;line-height:1.5">点它会自动跳到 Termux、把后端拉起来、再切回来。屏幕闪一下是正常的。</div>
+  <button class="ghost" id="btn-copycmd" onclick="copyStartCmd()">复制启动命令</button>
   <button class="ghost" onclick="poll()">重新检测</button>
-  <button class="ghost" onclick="openTermux()">打开 Termux</button>
+  <button class="ghost" id="btn-termux" onclick="openTermux()">打开 Termux</button>
 </div>
 
 <div class="tabs">
@@ -335,7 +335,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <div class="stat"><div class="n" id="v-fail">0</div><div class="l">切帧失败</div></div>
     <div class="stat"><div class="n" id="v-proc">0/0</div><div class="l">已处理</div></div>
   </div>
-  <div class="tip">把横向/网格排列的序列帧表按「列 × 行」逐格切开，多张表按选择顺序首尾相接拼成一条 MP4；帧尺寸以第一帧为准，其余贴到统一画布。音频可挂 mp3/ogg/m4a/wav，时长与视频对齐（取较短者）。文件需放在公共存储（/storage/emulated/0 下）才能被后端读取。首次使用请在 Termux 执行 <code>pkg install ffmpeg</code>。</div>
+  <div class="tip">把横向/网格排列的序列帧表按「列 × 行」逐格切开，多张表按选择顺序首尾相接拼成一条 MP4；帧尺寸以第一帧为准，其余贴到统一画布。音频可挂 mp3/ogg/m4a/wav，时长与视频对齐（取较短者）。文件需放在公共存储（/storage/emulated/0 下）才能被后端读取。<span id="ffmpegTip">首次使用请在 Termux 执行 <code>pkg install ffmpeg</code>。</span></div>
 </div>
 
 <!-- ============ 素材库 ============ -->
@@ -411,7 +411,10 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-const APP_VER = '0.9.35';
+var APP_VER = '1.0.2';
+try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
+var EMBEDDED = false;
+try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
 const API_PORTS = [8080,8081,8082,8083,8084,8085];
 const EMBED_PORTS = [18080,18081,18082,18083,18084,18085];
 let probed = false;
@@ -506,7 +509,7 @@ try{ localLogs = JSON.parse(localStorage.getItem('unity_logs')||'[]')||[]; }catc
 
 function renderVer(){
   const el = document.getElementById('verline');
-  if(el) el.textContent = 'v' + APP_VER + '-test · Unity / Godot / RPG Maker';
+  if(el) el.textContent = 'v' + APP_VER + ' · Unity / Godot / RPG Maker';
 }
 renderVer();
 
@@ -607,6 +610,20 @@ function copyStartCmd(){
   try{ navigator.clipboard.writeText(c); alert('已复制：' + c); }catch(e){ alert('手打这行：' + c); }
 }
 
+function applyEnvUI(){
+  if(!EMBEDDED) return;
+  var wt=document.getElementById('warnText'), ws=document.getElementById('warnSub'), bb=document.getElementById('btn-boot');
+  if(wt) wt.textContent='内置后端没起来。点下面按钮重新拉起解释器。';
+  if(bb) bb.textContent='重新拉起后端';
+  if(ws) ws.textContent='会重新 exec 内置的 CPython，约 3~5 秒。还不行就点右下角「自检」看报告。';
+  var a=document.getElementById('btn-copycmd'), b=document.getElementById('btn-termux');
+  if(a) a.style.display='none';
+  if(b) b.style.display='none';
+  var ft=document.getElementById('ffmpegTip');
+  if(ft) ft.style.display='none';
+}
+applyEnvUI();
+
 async function bootBackend(){
   if(booting) return;
   if(!(window.AppBridge && AppBridge.startBackend)){
@@ -617,6 +634,18 @@ async function bootBackend(){
   const btn = document.getElementById('btn-boot');
   const t = document.getElementById('stateText');
   if(btn){ btn.disabled = true; btn.textContent = '正在启动…'; }
+  if(EMBEDDED){
+    try{ AppBridge.startBackend(); }catch(e){}
+    const e0 = Date.now();
+    while(Date.now() - e0 < 15000){
+      await new Promise(res => setTimeout(res, 1000));
+      try{ await poll(); }catch(e){}
+      if(online) break;
+    }
+    booting = false;
+    if(!online) alert('内置后端 15 秒没起来。点右下角「自检」看 11 项报告；还不行就到系统设置里强行停止 app 再打开。');
+    return;
+  }
   if(t) t.textContent = '正在拉起后端…';
   let r = 'pending';
   try{
@@ -629,7 +658,7 @@ async function bootBackend(){
       return;
     }
     if(r === 'need-perm'){
-      alert('刚弹出系统权限框，允许「素材导出解密」执行 Termux 命令之后再点一次「启动后端」。');
+      alert('刚弹出系统权限框，允许「Unity Asset Studio」执行 Termux 命令之后再点一次「启动后端」。');
       return;
     }
     if(r === 'no-run-command'){
@@ -644,9 +673,9 @@ async function bootBackend(){
     }
   } finally {
     booting = false;
-    if(btn){ btn.disabled = false; btn.textContent = '唤醒 Termux 并启动'; }
+    if(btn){ btn.disabled = false; btn.textContent = EMBEDDED ? '重新拉起后端' : '唤醒 Termux 并启动'; }
   }
-  if(online){ if(t) t.textContent = 'v' + APP_VER + '-test'; return; }
+  if(online){ if(t) t.textContent = 'v' + APP_VER; return; }
   const cmd = "mkdir -p ~/.termux; echo allow-external-apps=true >> ~/.termux/termux.properties; cat ~/.termux/termux.properties";
   let copied = false;
   try{ if(window.AppBridge && AppBridge.copyText){ AppBridge.copyText(cmd); copied = true; } }catch(e){}
@@ -1613,6 +1642,10 @@ setInterval(async ()=>{
  "内置 ETC/ETC2/ASTC/PVRTC/BC/ATC/Crunch 解码 · PKM/PVR/KTX2 容器 · 全程手机端完成": "Built-in ETC/ETC2/ASTC/PVRTC/BC/ATC/Crunch decoding · PKM/PVR/KTX2 containers · runs fully on-device",
  "后端离线": "Backend offline",
  "触感 · 开": "Haptics · On",
+ "内置后端没起来。点下面按钮重新拉起解释器。": "The embedded backend is down — tap below to start it again.",
+ "重新拉起后端": "Start backend",
+ "会重新 exec 内置的 CPython，约 3~5 秒。还不行就点右下角「自检」看报告。": "Re-execs the bundled CPython — 3–5 s. If it still fails, open Self-check for the report.",
+ "内置后端 15 秒没起来。点右下角「自检」看 11 项报告；还不行就到系统设置里强行停止 app 再打开。": "The embedded backend did not come up in 15 s. Run Self-check for the 11-item report; if that fails, force-stop the app in system settings and reopen.",
  "后端未连接。点下面的按钮让壳自己拉起 Termux 里的后端，不用再手打命令。": "Backend not connected. Tap the button below and the shell will start the backend inside Termux for you — no typing needed.",
  "唤醒 Termux 并启动": "Wake Termux and start",
  "点它会自动跳到 Termux、把后端拉起来、再切回来。屏幕闪一下是正常的。": "It jumps to Termux, starts the backend, then comes back. A brief screen flash is normal.",
@@ -1803,7 +1836,7 @@ setInterval(async ()=>{
     [/^切帧中… 已遍历 (\d+) 张表$/, "Slicing… $1 sheets"],
     [/^ffmpeg 编码中… (\d+)\/(\d+) 帧$/, "ffmpeg encoding… $1/$2 frames"],
     [/^处理中… 当前: (.*)$/, "Processing… current: $1"],
-    [/^v([\d.]+-test) · 建议更新$/, "v$1 · outdated"],
+    [/^v([\d.]+(?:-test)?) · 建议更新$/, "v$1 · outdated"],
     [/^后端 v(.*)$/, "Backend v$1"],
     [/^待开始（后端 v(.*) 偏旧，跑完不会显示结果，请更新后端到 v(.*)）$/, "Idle (backend v$1 is outdated — results won't show; update the backend to v$2)"],
     [/^待开始.*$/, "Idle"],

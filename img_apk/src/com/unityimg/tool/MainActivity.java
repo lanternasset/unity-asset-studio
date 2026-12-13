@@ -911,6 +911,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String versionName() {
+            return verName();
+        }
+
+        @JavascriptInterface
         public String showLog() {
             StringBuilder sb = new StringBuilder();
             for (String n : new String[]{"pybridge.log", "backend.log"}) {
