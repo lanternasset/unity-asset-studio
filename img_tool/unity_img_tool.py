@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.1"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.2"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4375,7 +4375,7 @@ def _apply_bundle_key(cfg):
         return "设置失败: %r" % (e,)
 
 
-def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
+def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc=True):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4461,7 +4461,7 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
             _log("未发现 Unity 序列化文件, 跳过引擎内导出")
 
         if _boot_unitypy():
-            _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env)
+            _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env, do_misc=do_misc)
         if cnt["image"] or cnt["audio"] or cnt["video"]:
             _log("汇总: 直读媒体 图 %d / 音 %d / 视频 %d, 另有引擎内导出见上" %
                  (cnt["image"], cnt["audio"], cnt["video"]))
@@ -4481,6 +4481,9 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic):
         _log("APK 直解异常: " + msg)
         traceback.print_exc()
     finally:
+        while _BUNDLE_STAGES:
+            _d = _BUNDLE_STAGES.pop()
+            shutil.rmtree(_d, ignore_errors=True)
         with LOCK:
             STATE["running"] = False
             STATE["phase"] = "idle"
@@ -4733,6 +4736,107 @@ SPEED_PROFILES = {
 }
 
 
+
+# ===================== 文本 / 字体资产 + 安装包容器展开 =====================
+_BUNDLE_STAGES = []
+
+
+def _text_asset_bytes(data):
+    """TextAsset 的正文。UnityPy 把 m_Script 当 string 读, 内部用 surrogateescape 兜底,
+    所以反向 encode 能拿回原始字节(二进制素材也不会被吃掉)。"""
+    v = getattr(data, "m_Script", None)
+    if isinstance(v, str):
+        for enc in ("utf-8", "surrogatepass"):
+            try:
+                return v.encode("utf-8", enc) if enc != "utf-8" else v.encode("utf-8", "surrogateescape")
+            except Exception:
+                continue
+        return v.encode("utf-8", "replace")
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v)
+    return b""
+
+
+def _guess_text_ext(raw):
+    """按内容给扩展名。哈希/纯二进制一律 .bytes, 不硬塞 .txt。"""
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if raw[:2] == b"\xff\xd8":
+        return ".jpg"
+    if raw[:4] == b"OggS":
+        return ".ogg"
+    if raw[:4] == b"RIFF":
+        return ".wav"
+    head = raw[:8192].lstrip()
+    if head[:1] in (b"{", b"["):
+        return ".json"
+    if head[:5] == b"<?xml" or head[:4] == b"<!--" or head[:1] == b"<":
+        return ".xml"
+    try:
+        txt = raw.decode("utf-8")
+    except Exception:
+        return ".bytes"
+    probe = txt[:4096]
+    if sum(1 for ch in probe if ord(ch) < 9 or 13 < ord(ch) < 32) > 0:
+        return ".bytes"
+    lines = [l for l in txt.split("\n", 4)[:3] if l.strip()]
+    if len(lines) >= 3 and all(l.count(",") >= 1 for l in lines):
+        return ".csv"
+    return ".txt"
+
+
+def _expand_apk_bundle(apks):
+    """xapk / apks / aab 是容器: 里面还有 base.apk + split_*.apk + .obb。
+    拆到临时目录再把内部包一起送去扫描。.obb 本身是 zip, 里面现成的图/音能被通用分支抓到;
+    素材全在 split 里、base.apk 只有壳的包, 不做这一步就什么都解不出来。"""
+    out = []
+    for a in apks:
+        low = a.lower()
+        if not low.endswith((".xapk", ".apks", ".aab")):
+            out.append(a)
+            continue
+        try:
+            tmp = tempfile.mkdtemp(prefix=".apkbundle_", dir=ROOT_OUT)
+        except Exception as e:
+            _log("建临时目录失败(按普通包处理): %r" % e)
+            out.append(a)
+            continue
+        _BUNDLE_STAGES.append(tmp)
+        inner, seq = [], 0
+        try:
+            with zipfile.ZipFile(a) as zf:
+                for inf in zf.infolist():
+                    if inf.is_dir() or inf.file_size <= 0:
+                        continue
+                    n = inf.filename.lower()
+                    if not n.endswith((".apk", ".obb", ".zip")):
+                        continue
+                    seq += 1
+                    base = _safe_name(os.path.basename(inf.filename)) or ("part%d" % seq)
+                    dst = os.path.join(tmp, "%02d_%s" % (seq, base))
+                    with zf.open(inf) as src, open(dst, "wb") as f:
+                        shutil.copyfileobj(src, f, 1 << 20)
+                    inner.append(dst)
+        except BaseException as e:
+            _log("拆容器失败 %s: %r" % (os.path.basename(a), e))
+        if not inner:
+            _log("容器里没有内部包, 按普通包处理: " + os.path.basename(a))
+            out.append(a)
+            continue
+
+        def _rank(q):
+            b = os.path.basename(q).lower()
+            if q.lower().endswith(".apk"):
+                return 0 if "base" in b else 1
+            return 2
+        inner.sort(key=_rank)
+        _log("容器 %s: 拆出 %d 个内部包(%s)" % (
+            os.path.basename(a), len(inner),
+            ", ".join(os.path.basename(x) for x in inner[:4]) + ("…" if len(inner) > 4 else "")))
+        out.extend(inner)
+    return out
+
+
 def _apply_speed(prof):
     """把档位落到全局 PNG_COMPRESS / AUDIO_JOBS, 返回保存线程数。"""
     global PNG_COMPRESS, AUDIO_JOBS
@@ -4747,7 +4851,7 @@ def _apply_speed(prof):
     return max(1, sj)
 
 
-def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None):
+def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None, do_misc=True):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -4764,6 +4868,9 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             dirs["Sprite"] = os.path.join(out, "Sprite")
         if do_audio:
             dirs["AudioClip"] = os.path.join(out, "音频")
+        if do_misc:
+            dirs["TextAsset"] = os.path.join(out, "文本")
+            dirs["Font"] = os.path.join(out, "字体")
         for d in dirs.values():
             os.makedirs(d, exist_ok=True)
         decode_tasks = []
@@ -4858,7 +4965,51 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 _tr = time.time()
                 data = o.read()
                 T_STAT["read"] += time.time() - _tr
-                if t == "AudioClip":
+                if t == "TextAsset":
+                    raw = _text_asset_bytes(data)
+                    if not raw:
+                        with LOCK:
+                            STATE["skip"] += 1
+                        continue
+                    nm = _safe_name(getattr(data, "m_Name", "") or "text")
+                    dst = os.path.join(dirs[t], "%s_%s%s" % (nm, o.path_id, _guess_text_ext(raw)))
+                    try:
+                        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                            with LOCK:
+                                STATE["skip"] += 1
+                        else:
+                            with open(dst, "wb") as f:
+                                f.write(raw)
+                            with LOCK:
+                                STATE["ok"] += 1
+                    except BaseException as e:
+                        with LOCK:
+                            STATE["fail"] += 1
+                        _log("文本写盘失败 %s: %r" % (nm, e))
+                elif t == "Font":
+                    fd = getattr(data, "m_FontData", None)
+                    raw = bytes(fd) if fd else b""
+                    if not raw:
+                        with LOCK:
+                            STATE["skip"] += 1
+                        continue
+                    nm = _safe_name(getattr(data, "m_Name", "") or "font")
+                    ext = ".otf" if raw[:4] == b"OTTO" else ".ttf"
+                    dst = os.path.join(dirs[t], "%s_%s%s" % (nm, o.path_id, ext))
+                    try:
+                        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                            with LOCK:
+                                STATE["skip"] += 1
+                        else:
+                            with open(dst, "wb") as f:
+                                f.write(raw)
+                            with LOCK:
+                                STATE["ok"] += 1
+                    except BaseException as e:
+                        with LOCK:
+                            STATE["fail"] += 1
+                        _log("字体写盘失败 %s: %r" % (nm, e))
+                elif t == "AudioClip":
                     raw = _audio_bytes(data, o)
                     if not raw:
                         with LOCK:
@@ -6489,6 +6640,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not a.lower().endswith(APK_ACCEPT_EXT):
                     self._send(200, json.dumps({"ok": False, "msg": "只接受 apk/zip/xapk/apks/aab: " + os.path.basename(a)})); return
             apk = apks[0]
+            apks = _expand_apk_bundle(apks)
             name = str(cfg.get("name") or "").strip() or os.path.splitext(os.path.basename(apk))[0]
             tname = _safe_name(name) or "apk"
             out = os.path.join(ROOT_OUT, tname)
@@ -6497,7 +6649,8 @@ class Handler(BaseHTTPRequestHandler):
             do_audio = bool(cfg.get("audio", True))
             do_decode = bool(cfg.get("decode", True))
             do_generic = bool(cfg.get("generic", True))
-            if not (do_tex or do_sprite or do_audio or do_generic):
+            do_misc = bool(cfg.get("misc", True))
+            if not (do_tex or do_sprite or do_audio or do_generic or do_misc):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
             with LOCK:
@@ -6507,7 +6660,7 @@ class Handler(BaseHTTPRequestHandler):
                     "out_dir": out, "cfg": cfg, "mode": "apk", "scan_items": []})
             PAUSE_EVT.set()
             threading.Thread(target=_apk_worker,
-                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
+                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_misc),
                              daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
@@ -6530,6 +6683,7 @@ class Handler(BaseHTTPRequestHandler):
         do_sprite = bool(cfg.get("sprite", EXPORT_SPRITE))
         do_audio = bool(cfg.get("audio", EXPORT_AUDIO))
         do_decode = bool(cfg.get("adecode", AUDIO_DECODE))
+        do_misc = bool(cfg.get("misc", True))
         resume_flag = bool(cfg.get("resume", True))
         speed = str(cfg.get("speed") or "normal")
         if speed not in SPEED_PROFILES:
@@ -6546,7 +6700,7 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_worker,
                          args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         daemon=True).start()
+                         kwargs={"do_misc": do_misc}, daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 

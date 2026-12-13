@@ -4,6 +4,31 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.2] — 2026-12-14 · beta
+
+Two gaps that decided whether a real store game could be opened at all, plus the asset class that outnumbers everything else.
+
+### TextAsset and Font are exported now
+The exporter only knew Texture2D / Sprite / AudioClip. TextAsset is the most numerous object type in most projects — dialogue, localisation tables, config JSON, embedded JS — and Font carries the actual `.ttf` / `.otf` bytes. Both are new folders: `文本/` and `字体/`.
+
+- TextAsset text is read through `m_Script`, re-encoded with `surrogateescape` so binary payloads survive byte-for-byte
+- extension is chosen from content, not guessed: `.json` / `.xml` / `.csv` / `.txt` / `.png` / `.ogg` / `.wav`, and `.bytes` for anything that is not valid text (hashes, packs) — no more `.txt` full of mojibake
+- Font writes `m_FontData` straight out, `.otf` if it starts with `OTTO`, `.ttf` otherwise
+- an optional checkbox in both tabs, on by default; turn it off if you only want images
+
+### XAPK / APKS / AAB are unpacked instead of ignored
+`assets` on most big Android games live in a split APK, not in `base.apk`. Before this build the README said "sub-packages are not merged" — which meant those games produced a handful of launcher icons and nothing else.
+
+- pick a `.xapk` / `.apks` / `.aab` and its inner `.apk` / `.obb` / `.zip` entries are extracted to a temp dir and scanned together
+- `base.apk` is ordered first so the Unity serialized files and the resource split line up
+- `.obb` is a zip too, so its contents now come out through the generic pass — OBB-only games were previously a total miss
+- the temp dir is removed when the job ends
+
+### Verified
+- extension classifier: 8/8 on json / xml / csv / txt / png / raw-bytes / UTF-8 Chinese
+- TextAsset with a `bytes` payload and with a `str` payload both round-trip
+- synthetic `.xapk` (base.apk + split_assets.apk + obb): all three unpacked, `base` ranked first, the split's `bg.png` and the obb's `music.ogg` both extracted, temp dir cleaned up
+
 ## [1.2.0-beta.1] — 2026-12-14 · beta
 
 Three more engines, and an honest line about a fourth. `1.1.0` was the stable baseline; this is the first build on the beta channel, so it carries the `-beta.1` suffix, an orange `BETA` badge in the header, and `versionCode 10200001`.

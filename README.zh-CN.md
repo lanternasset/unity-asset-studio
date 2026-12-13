@@ -70,6 +70,8 @@
 | 功能 | 说明 |
 |---|---|
 | **APK 直解** | 自动识别 Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用包（Unreal `.pak` 仅识别），可读已安装应用或磁盘上的 APK |
+| **文本与字体** | `TextAsset` 落 `文本/`（按内容定扩展名：json / xml / csv / txt / png / bytes），`Font` 落 `字体/`，直接是能装的 `.ttf` / `.otf` |
+| **安装包容器** | 选 `.xapk` / `.apks` / `.aab` 会自动拆出内部 `base.apk`、`split_*.apk`、`.obb` 一起扫，OBB 里的素材也算 |
 | **纹理解码** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch，原生 C 实现，比纯 Python 快 90~150 倍 |
 | **容器格式** | PKM / PVR / KTX2（Basis UASTC） |
 | **音频** | AudioClip 原样提取；FSB5 容器经 vgmstream 解成 WAV |

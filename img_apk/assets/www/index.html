@@ -173,6 +173,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-generic" checked> 直读包内现成图片/音频/视频</label>
   </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="a-misc" checked> 文本 TextAsset / 字体 Font</label>
+  </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
     <button type="button" data-v="fast" onclick="setSpeed('fast')">极速</button>
@@ -199,7 +202,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" onclick="nativeCheck()">检测内核</button>
     <button class="ghost" onclick="nativeBuild(this)">编译解码内核</button>
   </div>
-  <div class="tip">流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。分包安装的 xapk/apks 不合并子包。</div>
+  <div class="tip">流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab 会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。</div>
 </div>
 
 <!-- ============ 导出 ============ -->
@@ -214,6 +217,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="tex" checked> Texture2D 贴图</label>
     <label class="chk"><input type="checkbox" id="sprite" checked> Sprite 精灵图</label>
     <label class="chk"><input type="checkbox" id="audio"> 音频 AudioClip</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="misc" checked> 文本 TextAsset / 字体 Font</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -414,7 +420,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.1';
+var APP_VER = '1.2.0-beta.2';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1032,6 +1038,7 @@ async function run(){
     sprite: document.getElementById('sprite').checked,
     audio: document.getElementById('audio').checked,
     adecode: document.getElementById('adecode').checked,
+    misc: document.getElementById('misc').checked,
     speed: SPEED,
     resume: true
   };
@@ -1551,6 +1558,7 @@ async function apkStart(){
     audio: document.getElementById('a-audio').checked,
     decode: document.getElementById('a-decode').checked,
     generic: document.getElementById('a-generic').checked,
+    misc: document.getElementById('a-misc').checked,
     bundle_key: (document.getElementById('a-key') || {}).value || '',
     speed: SPEED
   };
@@ -1698,7 +1706,7 @@ setInterval(async ()=>{
  "解码内核：未检测": "Decoder core: not checked",
  "检测内核": "Check core",
  "编译解码内核": "Build decoder core",
- "流程：选 APK → 自动判引擎（Unity / IL2CPP / RPG / 通用）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/<任务名>/ 并自动登记素材库。分包安装的 xapk/apks 不合并子包。": "Flow: pick an APK → engine is auto-detected (Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic; Unreal .pak is recognised but not unpacked yet) → only the needed data is unpacked to a temp dir and fed into the normal pipeline (no full unpack, saves space) → ready-made png/jpg/webp/ogg/mp3/m4a are pulled out directly → output lands in /storage/emulated/0/<task>/ and is registered in the library. For split installs (xapk/apks) sub-packages are not merged.",
+ "流程：选 APK → 自动判引擎（Unity / IL2CPP / RPG / 通用）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/<任务名>/ 并自动登记素材库。分包安装的 xapk/apks 不合并子包。": "Flow: pick an APK → engine is auto-detected (Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic; Unreal .pak is recognised but not unpacked yet) → only the needed data is unpacked to a temp dir and fed into the normal pipeline (no full unpack, saves space) → ready-made png/jpg/webp/ogg/mp3/m4a are pulled out directly → output lands in /storage/emulated/0/<task>/ and is registered in the library. Pick an xapk / apks / aab and its internal base.apk, split_*.apk and .obb are unpacked and scanned together — before, split-only games yielded nothing.",
  "任务名（本次输出文件夹名，必填）": "Task name (output folder, required)",
  "资源目录（APK 解包后的平铺目录）": "Source dir (the flattened output of an unpacked APK)",
  "音频解码为 WAV（FSB5 → WAV）": "Decode audio to WAV (needs vgmstream installed in Termux)",
@@ -1980,6 +1988,7 @@ setInterval(async ()=>{
  "· 压缩纹理解出": "· compressed textures decoded",
  "· 待转译": "· pending",
  "·音频": "· audio",
+ "文本 TextAsset / 字体 Font": "TextAsset / Font",
  "Godot 提取中…": "Extracting Godot…",
  "Cocos 图集切帧中…": "Cutting Cocos atlas…",
  "Ren'Py · 解析归档索引…": "Ren'Py · reading archive index…",
