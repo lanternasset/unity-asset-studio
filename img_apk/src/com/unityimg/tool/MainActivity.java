@@ -915,6 +915,22 @@ public class MainActivity extends Activity {
             return verName();
         }
 
+        // 语言选择落 SharedPreferences：file:// 下 localStorage 有时写不进，
+        // 页面初始化优先读这里，保证切了 EN 之后 refresh 还在
+        @JavascriptInterface
+        public String lang() {
+            try { return getSharedPreferences("ual", MODE_PRIVATE).getString("lang", ""); }
+            catch (Throwable t) { return ""; }
+        }
+
+        @JavascriptInterface
+        public void setLang(String v) {
+            try {
+                getSharedPreferences("ual", MODE_PRIVATE).edit()
+                    .putString("lang", "en".equals(v) ? "en" : "zh").apply();
+            } catch (Throwable ignored) {}
+        }
+
         @JavascriptInterface
         public String showLog() {
             StringBuilder sb = new StringBuilder();

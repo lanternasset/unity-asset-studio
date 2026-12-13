@@ -19,7 +19,7 @@ KS="${KS:-keystore/debug.keystore}"
 KS_ALIAS="${KS_ALIAS:-androiddebugkey}"
 KS_PASS="${KS_PASS:-android}"
 KEY_PASS="${KEY_PASS:-android}"
-APP_VER="${APP_VER:-1.0.3}"
+APP_VER="${APP_VER:-1.0.4}"
 OUT="${OUT:-UnityAssetStudio_v${APP_VER}.apk}"
 ECJ_JAR="${ECJ_JAR:-}"
 ECJ_URL="${ECJ_URL:-https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar}"
@@ -30,6 +30,42 @@ command -v java >/dev/null || { echo "缺少 java，请先安装 JDK 17+"; exit 
 [ -d "$BT" ] || { echo "找不到 build-tools：$BT"; exit 1; }
 [ -f "$AJ" ] || { echo "找不到 android.jar：$AJ"; exit 1; }
 [ -f "$KS" ] || { echo "找不到签名文件：$KS"; exit 1; }
+
+# ---------- 版本号同步 ----------
+# 版本号唯一来源是 AndroidManifest；把它的 versionName 写进前端兜底值，
+# 免得 index.html 里留着一个过期的 '1.0.x'（浏览器直开或桥没起来时会露出来）
+python3 - <<'PY'
+import re
+man = open('AndroidManifest.xml', encoding='utf-8').read()
+vn = re.search(r'android:versionName="([^"]+)"', man).group(1)
+p = 'assets/www/index.html'
+s = open(p, encoding='utf-8').read()
+s2 = re.sub(r"var APP_VER = '[^']*';", "var APP_VER = '%s';" % vn, s, count=1)
+if s2 != s:
+    open(p, 'w', encoding='utf-8').write(s2)
+print('[sync] APP_VER =', vn)
+PY
+
+# ---------- 前端语法自检 ----------
+# index.html 里的 i18n 大字典一旦漏个逗号，整块 script 不执行，
+# 表现为"点切换语言没反应"，而且中文界面看着完全正常，极易漏掉。
+if command -v node >/dev/null 2>&1; then
+  n=$(python3 - <<'PY'
+import re
+s = open('assets/www/index.html', encoding='utf-8').read()
+blocks = re.findall(r'<script[^>]*>(.*?)</script>', s, re.S)
+for i, blk in enumerate(blocks):
+    open('/tmp/_uas_chk%d.js' % i, 'w', encoding='utf-8').write(blk)
+print(len(blocks))
+PY
+)
+  for i in $(seq 0 $((n-1))); do
+    node --check "/tmp/_uas_chk$i.js" || { echo "[x] 前端脚本第 $i 块语法错误，停止出包"; exit 1; }
+  done
+  echo "[check] 前端 $n 块脚本语法通过"
+else
+  echo "[warn] 没装 node，跳过前端语法自检"
+fi
 
 mkdir -p build
 if [ -z "$ECJ_JAR" ] || [ ! -f "$ECJ_JAR" ]; then

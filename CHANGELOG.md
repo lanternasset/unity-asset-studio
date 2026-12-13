@@ -4,6 +4,16 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.4] — 2026-12-14
+
+### Fixed
+- **The language switch did nothing.** The English dictionary in `index.html` had a missing comma between `"搜索文件名…"` and the key that follows it, so the whole i18n `<script>` block failed to parse. Chinese users saw nothing wrong — the UI already reads Chinese — but `toggleLang()` had never been defined, so tapping **EN** was a dead click. Fixed, and the build now refuses to produce an APK when any inline script fails `node --check`.
+- **The chosen language now survives a restart on its own.** `file://` pages cannot always write `localStorage`. `AppBridge.setLang()` / `lang()` keep the choice in `SharedPreferences`, and the page reads that first, then `localStorage`, then the system locale.
+- Tapping the switch gives instant feedback: the button flips to `中文` / `EN` before the reload, so a slow reload no longer looks like a dead tap.
+
+### Changed
+- **Version number has a single source again.** `build.sh` copies `versionName` from `AndroidManifest.xml` into the page's `APP_VER` fallback at build time, so no stale `1.0.x` can hide inside `index.html` (1.0.1 shipped exactly that bug).
+
 ## [1.0.3] — 2026-12-14
 
 ### Security

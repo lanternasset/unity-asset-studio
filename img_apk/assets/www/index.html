@@ -411,7 +411,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.0.2';
+var APP_VER = '1.0.4';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1752,7 +1752,7 @@ setInterval(async ()=>{
  "选择后自动填入路径，可留空": "Filled in automatically after picking; may stay empty",
  "例如：/storage/emulated/0/MyGame": "e.g. /storage/emulated/0/MyGame",
  "备注名（可选）": "Label (optional)",
- "搜索文件名…": "Search file name…"
+ "搜索文件名…": "Search file name…",
  "还没有项目。导出/解密/转视频完成后会自动登记，也可在上方手动添加目录。": "No projects yet. Export / decrypt / video runs register automatically; you can also add a folder above.",
  "没扫到 apk。可点「选择 APK」，或手动填绝对路径。": "No APK found. Tap 「Pick APK」 or type an absolute path.",
  "读取已安装应用…（首次读拼音稍慢）": "Reading installed apps… (first pinyin index may be slow)",
@@ -1932,10 +1932,12 @@ setInterval(async ()=>{
   var LANG = "zh";
   try {
     var forced = (location.search.match(/[?&]lang=(en|zh)/) || [])[1];
-    var saved = forced || localStorage.getItem("ual_lang");
+    var saved = forced || "";
+    if (!saved) { try { if (window.AppBridge && AppBridge.lang) saved = AppBridge.lang(); } catch (e2) {} }
+    if (!saved) { try { saved = localStorage.getItem("ual_lang") || ""; } catch (e3) {} }
     if (saved === "en" || saved === "zh") LANG = saved;
     else LANG = (String(navigator.language || "zh").toLowerCase().indexOf("zh") === 0) ? "zh" : "en";
-  } catch (e) { LANG = "en"; }
+  } catch (e) { LANG = "zh"; }
 
   function tr(s) {
     if (LANG !== "en" || !s) return s;
@@ -1999,8 +2001,12 @@ setInterval(async ()=>{
   }
 
   window.toggleLang = function () {
-    try { localStorage.setItem("ual_lang", LANG === "en" ? "zh" : "en"); } catch (e) {}
-    location.reload();
+    var next = (LANG === "en") ? "zh" : "en";
+    try { localStorage.setItem("ual_lang", next); } catch (e) {}
+    try { if (window.AppBridge && AppBridge.setLang) AppBridge.setLang(next); } catch (e) {}
+    var b = document.getElementById("langBtn");
+    if (b) b.textContent = (next === "en" ? "中文" : "EN");
+    try { location.reload(); } catch (e) {}
   };
 
   function mountLangSwitch() {
