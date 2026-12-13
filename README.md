@@ -63,6 +63,8 @@ Per-texture decode, single 1024×1024: **ASTC 7.0 s → 0.077 s (90×)**, **PVRT
 
 Honest caveat: the 93.4 s run reused an existing output folder and took the "skip what already exists" path — a clean cold run is slower.
 
+Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints `cold`; drop `--clean` to reuse the folder and get the `reuse` basis this table used. The script reads the number straight from `/api/status`, nothing is hand-timed.
+
 ## Features
 
 | Feature | Notes |
@@ -91,6 +93,17 @@ Honest caveat: the 93.4 s run reused an existing output folder and took the "ski
 
 The gallery shot is a real run: 2,086 textures + 2,081 sprites + 563 audio clips in one pass.
 
+## Compatibility
+
+Filled by users, one line per working (or failing) combination. If your device is not here, an issue with the two numbers is more useful than a star.
+
+| Device | Android | Engine | Result |
+|---|---|---|---|
+| iQOO Neo11 | 15 (OriginOS 6) | Unity IL2CPP | 4,702 assets, 93.4 s |
+| iQOO Neo11 | 15 (OriginOS 6) | RPG Maker MV | decrypt + audio decode ok |
+
+To add a row: open the self-check panel (bottom-right `Self-check`), copy the summary line, and mention the engine — [new issue](https://github.com/lanternasset/unity-asset-studio/issues/new/choose). Known failures are listed under [Known limitations](#known-limitations).
+
 ## Usage
 
 1. Open the app. The header turns green with `v1.0.5` once the backend is up (usually < 1 s).
@@ -117,7 +130,7 @@ The APK probes 18080–18085 for the embedded backend and 8080–8085 for Termux
 
 ## Build from source
 
-Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the 276 prebuilt `.so` files (CPython, ffmpeg, vgmstream, `libtexdec.so`) are **not** in git, 144 MB is too much for a repo. Releases carry the built APK instead.
+Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the 275 prebuilt `.so` files (CPython, ffmpeg, vgmstream, `libtexdec.so`) are **not** in git, ~144 MB is too much for a repo. Releases carry the built APK instead.
 
 ```bash
 cd img_apk
@@ -125,7 +138,7 @@ cp build.env.example build.env        # point at your SDK
 APP_VER=1.0.5 bash build.sh
 ```
 
-The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio.
+The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio. Toolchain versions, how those 275 objects are produced, the `runtime.zip` layout and the `RT_STAMP` rule are in **[BUILDING.md](BUILDING.md)**.
 
 ## Known limitations
 

@@ -1,0 +1,9 @@
+# 强制走模板：空白 issue 里既没有版本也没有日志，回报成本反而更高
+blank_issues_enabled: false
+contact_links:
+  - name: Compatibility table / 兼容矩阵
+    url: https://github.com/lanternasset/unity-asset-studio#compatibility
+    about: 机型能不能跑，先看这张表；表里没有就开 issue 报两个数字。
+  - name: Build from source / 从源码构建
+    url: https://github.com/lanternasset/unity-asset-studio/blob/main/BUILDING.md
+    about: 工具链版本、原生库来源、runtime.zip 结构、签名与发版规则。

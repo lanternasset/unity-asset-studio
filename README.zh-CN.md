@@ -63,6 +63,8 @@
 
 说句实话：93.4 s 那轮复用了已存在的输出目录，走的是「已存在就跳过」的快路径，干净的冷启动会更慢。
 
+想自己复现：`python3 tools/bench_apk.py --apk <路径> --clean` 会标 `cold`；去掉 `--clean` 复用目录，就是这张表用的 `reuse` 口径。数字从 `/api/status` 直接读，不是手动掐表。
+
 ## 功能
 
 | 功能 | 说明 |
@@ -91,6 +93,17 @@
 
 素材库那张是真跑出来的：一趟 2,086 张贴图 + 2,081 个精灵 + 563 个音频。
 
+## 兼容矩阵
+
+由用户填，一行一个能跑通（或跑不通）的组合。表里没有你的机型时，开个 issue 报两个数字，比点 star 有用。
+
+| 机型 | Android | 引擎 | 结果 |
+|---|---|---|---|
+| iQOO Neo11 | 15（OriginOS 6） | Unity IL2CPP | 4,702 个素材，93.4 s |
+| iQOO Neo11 | 15（OriginOS 6） | RPG Maker MV | 解密 + 音频解码正常 |
+
+加一行的办法：点右下角「自检」，复制汇总行，写清引擎，[开 issue](https://github.com/lanternasset/unity-asset-studio/issues/new/choose)。跑不通的情况见[已知限制](#已知限制)。
+
 ## 用法
 
 1. 打开 app。后端起来后顶部变绿显示 `v1.0.5`（通常不到 1 秒）。
@@ -117,7 +130,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 
 ## 从源码构建
 
-需要 JDK 17+、Android SDK build-tools 33，以及 `img_apk/libs/arm64-v8a/`——那 276 个预编 `.so`（CPython、ffmpeg、vgmstream、`libtexdec.so`）**不在 git 里**，144 MB 塞不进仓库。直接下 Release 里的 APK 更省事。
+需要 JDK 17+、Android SDK build-tools 33，以及 `img_apk/libs/arm64-v8a/`——那 275 个预编 `.so`（CPython、ffmpeg、vgmstream、`libtexdec.so`）**不在 git 里**，144 MB 塞不进仓库。直接下 Release 里的 APK 更省事。
 
 ```bash
 cd img_apk
@@ -125,7 +138,7 @@ cp build.env.example build.env        # 填你的 SDK 路径
 APP_VER=1.0.5 bash build.sh
 ```
 
-构建链是 `ecj + d8 + aapt2 + apksigner` 手搓的，没有 Gradle、没有 NDK 工程、不用 Android Studio。
+构建链是 `ecj + d8 + aapt2 + apksigner` 手搓的，没有 Gradle、没有 NDK 工程、不用 Android Studio。工具链版本、这 275 个原生对象的生成方式、`runtime.zip` 的结构和 `RT_STAMP` 规则见 **[BUILDING.md](BUILDING.md)**。
 
 ## 已知限制
 
