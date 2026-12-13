@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.2-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.3-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.0.2.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.0.3.apk` — 64 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
 
@@ -93,7 +93,7 @@ The gallery shot is a real run: 2,086 textures + 2,081 sprites + 563 audio clips
 
 ## Usage
 
-1. Open the app. The header turns green with `v1.0.2` once the backend is up (usually < 1 s).
+1. Open the app. The header turns green with `v1.0.3` once the backend is up (usually < 1 s).
 2. **APK 直解** tab → pick a package → name the task → tick what you want → start.
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
@@ -122,7 +122,7 @@ Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the
 ```bash
 cd img_apk
 cp build.env.example build.env        # point at your SDK
-APP_VER=1.0.2 bash build.sh
+APP_VER=1.0.3 bash build.sh
 ```
 
 The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio.
@@ -137,10 +137,27 @@ The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK projec
 
 ## Signing
 
-Release APKs and self-built ones share the same **public debug keystore**
-(`img_apk/keystore/debug.keystore`, alias `androiddebugkey`), on purpose: a self-built APK can update over an installed release without wiping data.
+From 1.0.3 on, releases are signed with a private 4096-bit RSA key — **not** the public Android debug key that 1.0.0–1.0.2 used. Check any download:
 
-The trade-off: anyone with this repo can sign a same-package APK that installs over yours. Treat releases as *trusted by source*, not cryptographically verified.
+```bash
+apksigner verify --print-certs UnityAssetStudio-1.0.3.apk
+```
+
+The certificate SHA-256 must be exactly:
+
+```
+B3:7B:AA:99:6E:21:E7:FD:85:14:97:9C:A7:FE:9E:1A:84:A8:8F:05:1E:91:96:03:72:FA:8D:53:3F:42:89:71
+```
+
+If it doesn't match, the file did not come from this project.
+
+**1.0.3 changes the signing identity**, so Android refuses to install it over 1.0.x. Uninstall the old build first — files under `/storage/emulated/0/` survive, the project registry in app data does not.
+
+Self-builders: `bash build.sh` alone still signs with the public `keystore/debug.keystore`. To make your build install over an official one, sign with the release key:
+
+```bash
+KS=/path/to/uas-release.jks KS_ALIAS=uas KS_PASS=... KEY_PASS=... bash build.sh
+```
 
 ## Legal
 

@@ -4,6 +4,17 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.0.3] — 2026-12-14
+
+### Security
+- **Releases are signed with a private key now.** 1.0.0–1.0.2 shipped with the public Android debug keystore (`androiddebugkey`, password `android`), which lives in every SDK installation — anyone could sign a `com.unityimg.tool` APK that installs over yours. From here on: 4096-bit RSA, alias `uas`, valid 10,000 days, DN `CN=Unity Asset Studio, O=lanternasset, C=CN`.
+
+  Verify a download with `apksigner verify --print-certs`; the certificate SHA-256 must be
+  `B3:7B:AA:99:6E:21:E7:FD:85:14:97:9C:A7:FE:9E:1A:84:A8:8F:05:1E:91:96:03:72:FA:8D:53:3F:42:89:71`.
+
+- **This breaks in-place upgrades from 1.0.x** — different signing identity, so Android refuses the install. Uninstall the old build first; exports under `/storage/emulated/0/` are untouched, the project registry is not.
+- `build.sh` reads `KS` / `KS_ALIAS` / `KS_PASS` / `KEY_PASS` and still falls back to the public debug key for self-builders who do not have a release key.
+
 ## [1.0.2] — 2026-12-14
 
 ### Added
