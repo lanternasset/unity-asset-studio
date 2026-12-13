@@ -414,7 +414,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.0.6';
+var APP_VER = '1.1.0';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -512,7 +512,11 @@ try{ localLogs = JSON.parse(localStorage.getItem('unity_logs')||'[]')||[]; }catc
 
 function renderVer(){
   const el = document.getElementById('verline');
-  if(el) el.textContent = 'v' + APP_VER + ' · Unity / Godot / RPG Maker';
+  if(!el) return;
+  const beta = /-(alpha|beta|rc)\./.test(APP_VER);
+  el.innerHTML = 'v' + esc(APP_VER)
+    + (beta ? ' <b style="color:#f5a524;font-weight:700">BETA</b>' : '')
+    + ' · Unity / Godot / RPG Maker';
 }
 renderVer();
 

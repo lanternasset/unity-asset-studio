@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.6-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.1.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![总览](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.0.6.apk` —— 67 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.1.0.apk` —— 67 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8 MB 运行时解压出来（1~2 秒），之后每次启动不到 1 秒。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -106,7 +106,7 @@
 
 ## 用法
 
-1. 打开 app。后端起来后顶部变绿显示 `v1.0.6`（通常不到 1 秒）。
+1. 打开 app。后端起来后顶部变绿显示 `v1.1.0`（通常不到 1 秒）。
 2. **APK 直解** Tab → 选包 → 起任务名 → 勾要的东西 → 开始。
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
@@ -128,6 +128,27 @@ bash unity_tool.sh start              # 然后让 Termux 留在后台
 
 APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，两种模式可以共存，`status` 会报它连上了哪个。
 
+## 发布通道
+
+版本号是语义化的，不是构建计数器。`1.2.3` 的含义固定：主版本 = 破坏性变更，次版本 = 新能力，修订号 = 只修 bug。
+
+| 通道 | 长什么样 | versionCode | 在哪 |
+|---|---|---|---|
+| **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
+| **测试版** | `1.2.0-beta.3` | `10200003` | 标着 *Pre-release* 的 release |
+| Alpha | 只内部用 | — | 草稿，不发布 |
+
+`versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：
+
+```
+versionCode = 主*10,000,000 + 次*100,000 + 修订*1,000 + pre
+pre：稳定版 = 999，测试版 = 1..998
+```
+
+这样 `1.2.0-beta.3` 能覆盖 `1.2.0-beta.2`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.3` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
+
+稳定版只在一条 beta 线安静一段时间、没有新 bug 之后才切。必须尽快到稳定用户手里的修复走 `1.1.x`，其余都攒到下一条 beta。
+
 ## 从源码构建
 
 需要 JDK 17+、Android SDK build-tools 33，以及 `img_apk/libs/arm64-v8a/`——那 275 个预编 `.so`（CPython、ffmpeg、vgmstream、`libtexdec.so`）**不在 git 里**，144 MB 塞不进仓库。直接下 Release 里的 APK 更省事。
@@ -135,7 +156,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 ```bash
 cd img_apk
 cp build.env.example build.env        # 填你的 SDK 路径
-APP_VER=1.0.6 bash build.sh
+APP_VER=1.1.0 bash build.sh
 ```
 
 构建链是 `ecj + d8 + aapt2 + apksigner` 手搓的，没有 Gradle、没有 NDK 工程、不用 Android Studio。工具链版本、这 275 个原生对象的生成方式、`runtime.zip` 的结构和 `RT_STAMP` 规则见 **[BUILDING.md](BUILDING.md)**。
@@ -153,7 +174,7 @@ APP_VER=1.0.6 bash build.sh
 从 1.0.3 起，Release 全部用一把私有的 4096 位 RSA 密钥签名，**不再**是 1.0.0–1.0.2 用的那把公开 Android 调试密钥。核对下载的包：
 
 ```bash
-apksigner verify --print-certs UnityAssetStudio-1.0.6.apk
+apksigner verify --print-certs UnityAssetStudio-1.1.0.apk
 ```
 
 证书 SHA-256 必须一字不差等于：

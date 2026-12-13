@@ -4,6 +4,25 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.1.0] — 2026-12-14 · first stable
+
+The 1.0.x line bumped the third digit for every build, which made the version number a build counter and every release look equally provisional. 1.1.0 resets that: it is the accumulated 1.0.3 → 1.0.6 work, cut once as a stable baseline, with the ongoing work moving to a `-beta.N` line.
+
+### Versioning, from here on
+- `MAJOR.MINOR.PATCH` is semantic. Patch increments only carry fixes.
+- `versionCode` is now **derived** from `versionName` in `build.sh` (see README → Release channels) — stable ends in `999`, pre-releases in their beta number. No hand-maintained counter can drift out of order again.
+- Pre-releases are published as GitHub *Pre-release* and show an orange `BETA` in the header.
+
+### Included from the 1.0.x line
+- **1.0.4** — the language switch actually worked: one missing comma in the 136-entry English dictionary had killed the whole i18n `<script>` block, so `toggleLang()` had never existed. `build.sh` now runs `node --check` on every inline script and refuses to package a broken one.
+- **1.0.5** — the three floating buttons (`授权写入公共存储` / `启动日志` / `自检`) were only present in the attribute dictionary, never the text-node one; strings glued around numbers and paths (`输出: …`, `出错: `) got `SUB` regex rules; the log viewer replaced the system `alert()` so no more WebView chrome in Chinese; backend and self-check log lines are English.
+- **1.0.6** — AES-128 encrypted AssetBundles: a 16-byte key field in **APK 直解**, handed to UnityPy's long-existing `set_assetbundle_decrypt_key()`, plus error text that names the next step instead of one English line.
+
+### Known gaps carried into the beta line
+- UnityCN private obfuscation (not plain AES-128).
+- Asset types are Texture2D / Sprite / AudioClip only — no TextAsset, Font, Mesh, AnimationClip.
+- APK direct extraction does not resume; the export tab does.
+
 ## [1.0.6] — 2026-12-14
 
 ### Added

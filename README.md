@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.0.6-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.1.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.0.6.apk` — 67 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.1.0.apk` — 67 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8 MB runtime (1–2 s); after that it starts in under a second. No Termux, no pip, no clang, no root.
 
@@ -106,7 +106,7 @@ To add a row: open the self-check panel (bottom-right `Self-check`), copy the su
 
 ## Usage
 
-1. Open the app. The header turns green with `v1.0.6` once the backend is up (usually < 1 s).
+1. Open the app. The header turns green with `v1.1.0` once the backend is up (usually < 1 s).
 2. **APK 直解** tab → pick a package → name the task → tick what you want → start.
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
@@ -128,6 +128,27 @@ bash unity_tool.sh start              # then leave Termux in the background
 
 The APK probes 18080–18085 for the embedded backend and 8080–8085 for Termux, so both can coexist. `status` reports which one it found.
 
+## Release channels
+
+Versions are semantic, not a build counter. `1.2.3` means: major = incompatible change, minor = new capability, patch = bugfix only.
+
+| Channel | Looks like | versionCode | Where |
+|---|---|---|---|
+| **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
+| **Beta** | `1.2.0-beta.3` | `10200003` | releases marked *Pre-release* |
+| Alpha | internal only | — | drafts, not published |
+
+`versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
+
+```
+versionCode = MAJOR*10,000,000 + MINOR*100,000 + PATCH*1,000 + pre
+pre = 999 for stable, 1..998 for beta/alpha/rc
+```
+
+That makes `1.2.0-beta.3` install over `1.2.0-beta.2`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.3` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
+
+Stable builds are cut only when a beta line has been sitting without a new bug for a while. Bugfixes that must reach stable users go out as `1.1.x`; everything else accumulates on the next beta.
+
 ## Build from source
 
 Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the 275 prebuilt `.so` files (CPython, ffmpeg, vgmstream, `libtexdec.so`) are **not** in git, ~144 MB is too much for a repo. Releases carry the built APK instead.
@@ -135,7 +156,7 @@ Needs JDK 17+, Android SDK build-tools 33, and `img_apk/libs/arm64-v8a/` — the
 ```bash
 cd img_apk
 cp build.env.example build.env        # point at your SDK
-APP_VER=1.0.6 bash build.sh
+APP_VER=1.1.0 bash build.sh
 ```
 
 The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK project, no Android Studio. Toolchain versions, how those 275 objects are produced, the `runtime.zip` layout and the `RT_STAMP` rule are in **[BUILDING.md](BUILDING.md)**.
@@ -153,7 +174,7 @@ The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK projec
 From 1.0.3 on, releases are signed with a private 4096-bit RSA key — **not** the public Android debug key that 1.0.0–1.0.2 used. Check any download:
 
 ```bash
-apksigner verify --print-certs UnityAssetStudio-1.0.6.apk
+apksigner verify --print-certs UnityAssetStudio-1.1.0.apk
 ```
 
 The certificate SHA-256 must be exactly:

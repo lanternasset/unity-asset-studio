@@ -19,7 +19,7 @@ KS="${KS:-keystore/debug.keystore}"
 KS_ALIAS="${KS_ALIAS:-androiddebugkey}"
 KS_PASS="${KS_PASS:-android}"
 KEY_PASS="${KEY_PASS:-android}"
-APP_VER="${APP_VER:-1.0.6}"
+APP_VER="${APP_VER:-1.1.0}"
 OUT="${OUT:-UnityAssetStudio_v${APP_VER}.apk}"
 ECJ_JAR="${ECJ_JAR:-}"
 ECJ_URL="${ECJ_URL:-https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar}"
@@ -30,6 +30,29 @@ command -v java >/dev/null || { echo "缺少 java，请先安装 JDK 17+"; exit 
 [ -d "$BT" ] || { echo "找不到 build-tools：$BT"; exit 1; }
 [ -f "$AJ" ] || { echo "找不到 android.jar：$AJ"; exit 1; }
 [ -f "$KS" ] || { echo "找不到签名文件：$KS"; exit 1; }
+
+# ---------- 版本号唯一来源 ----------
+# versionCode 不是计数器，是 versionName 的编码：
+#   1.1.0        -> 10100999   (stable，末位 999)
+#   1.2.0-beta.1 -> 10200001   (测试版，末位是 beta 序号)
+# 这样同一版里 beta 永远小于 stable，跨版本又严格递增，Android 覆盖安装不会打架。
+python3 - <<'PY'
+import re, sys
+man = open('AndroidManifest.xml', encoding='utf-8').read()
+vn = re.search(r'android:versionName="([^"]+)"', man).group(1)
+m = re.match(r'^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$', vn)
+if not m:
+    sys.exit('[x] versionName 必须形如 1.2.0 或 1.2.0-beta.3，现在是: ' + vn)
+maj, mi, pa, ch, num = m.groups()
+pre = 999 if not ch else int(num)
+if ch and not (1 <= pre <= 998):
+    sys.exit('[x] 测试版序号必须 1..998')
+code = int(maj) * 10_000_000 + int(mi) * 100_000 + int(pa) * 1_000 + pre
+man2 = re.sub(r'android:versionCode="\d+"', 'android:versionCode="%d"' % code, man)
+if man2 != man:
+    open('AndroidManifest.xml', 'w', encoding='utf-8').write(man2)
+print('[ver] %s -> versionCode %d' % (vn, code))
+PY
 
 # ---------- 版本号同步 ----------
 # 版本号唯一来源是 AndroidManifest；把它的 versionName 写进前端兜底值，
