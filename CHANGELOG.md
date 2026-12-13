@@ -12,6 +12,7 @@ All notable changes are documented here.
 - Tapping the switch gives instant feedback: the button flips to `中文` / `EN` before the reload, so a slow reload no longer looks like a dead tap.
 
 ### Changed
+- **31 runtime status strings got English.** Progress lines, tab labels, cleanup and error prefixes that the page builds at runtime (`导出中… 当前:`, `已删除`, `请求失败:` …) had no dictionary entry because this block had never executed. Static coverage of JS string literals is now roughly 90%; the rest is fragments glued around numbers and paths, where a per-word translation reads worse than the Chinese.
 - **Version number has a single source again.** `build.sh` copies `versionName` from `AndroidManifest.xml` into the page's `APP_VER` fallback at build time, so no stale `1.0.x` can hide inside `index.html` (1.0.1 shipped exactly that bug).
 
 ## [1.0.3] — 2026-12-14

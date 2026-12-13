@@ -1927,6 +1927,42 @@ setInterval(async ()=>{
     [/^当前不是从壳 APK 里打开，无法自动启动。.*$/, "Not opened from the shell APK, so auto-start is unavailable. Run this in Termux: bash ~/uni3.sh"]
   ];
 
+  // 1.0.4：这批是 JS 运行时拼出来的状态文案，之前整块脚本没执行过所以从没生效
+  var EN_TAIL = {
+ "触感 ·": "Haptics ·",
+ "开": "On",
+ "关": "Off",
+ "已复制": "Copied",
+ "已复制：": "Copied:",
+ "输出:": "Output:",
+ "手打这行：": "Type this line:",
+ "· 建议更新": "· update available",
+ "· 压缩纹理解出": "· compressed textures decoded",
+ "· 待转译": "· pending",
+ "·音频": "· audio",
+ "Godot 提取中…": "Extracting Godot…",
+ "导出中… 当前:": "Exporting… now:",
+ "解密中… 当前:": "Decrypting… now:",
+ "处理中… 当前:": "Processing… now:",
+ "替换中…": "Replacing…",
+ "结束 · 成功": "Done · ok",
+ "结束 · 输出帧": "Done · frames out",
+ "/ 失败": "/ failed",
+ "/ 跳过": "/ skipped",
+ "图片": "Images",
+ "音频": "Audio",
+ "视频": "Video",
+ "请求失败:": "Request failed:",
+ "出错:": "Error:",
+ "正在删除…": "Deleting…",
+ "已删除": "Deleted",
+ "解出 APK 内数据…": "Unpacking APK…",
+ "直读包内媒体…": "Reading media in place…",
+ "RPG Maker 搬运中…": "Moving RPG Maker files…",
+ "已启动，输出:": "Started, output:"
+  };
+  for (var _k in EN_TAIL) { if (!Object.prototype.hasOwnProperty.call(EN, _k)) EN[_k] = EN_TAIL[_k]; }
+
   var EN_ALERT = [];
 
   var LANG = "zh";
