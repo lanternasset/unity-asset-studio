@@ -65,6 +65,23 @@ Honest caveat: the 93.4 s run reused an existing output folder and took the "ski
 
 Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints `cold`; drop `--clean` to reuse the folder and get the `reuse` basis this table used. The script reads the number straight from `/api/status`, nothing is hand-timed.
 
+## Startup
+
+The UI doesn't wait for Python. `onCreate` calls `web.loadUrl()` first and only then starts the interpreter thread, so the WebView paints immediately and the backend comes up behind it. When it is up, the overlay goes away.
+
+Measured on x86_64 Linux / CPython 3.12.11, 5 cold runs (`python3 tools/bench_start.py --runs 5`, basis = process start → first HTTP 200):
+
+| | median | min | max |
+|---|---|---|---|
+| **1.2.0-beta.4** | **273 ms** | 263 ms | 289 ms |
+| 1.2.0-beta.3 | 1275 ms | 1264 ms | 1306 ms |
+
+The 1.0 s that came off was not magic. `/api/status` used to answer `"unitypy": bool(_boot_unitypy())`, which meant the first status request waited for the full UnityPy import — the single most expensive thing in the process. Now it reports `warming: true` and the import keeps going on its own thread. Import cost, for the record: bare interpreter 60 ms, `PIL.Image` 170 ms, the stdlib set (http.server / zipfile / plistlib / pickle) 94 ms, `PIL + UnityPy` 1269 ms.
+
+In the app the unlock is now driven by the port, not by a sleep: the shell polls `127.0.0.1:<port>` every 60 ms and drops the overlay the moment it accepts a connection (20 s ceiling). Before this it was a flat `Thread.sleep(1500)` — a waste on fast devices and a lie on slow ones.
+
+Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower; and this measures the backend reaching HTTP. The **first** launch also unpacks the 8.3 MB runtime to app storage, which is 10–30 s and shows its own progress overlay.
+
 ## Features
 
 | Feature | Notes |
@@ -201,6 +218,8 @@ B3:7B:AA:99:6E:21:E7:FD:85:14:97:9C:A7:FE:9E:1A:84:A8:8F:05:1E:91:96:03:72:FA:8D
 ```
 
 If it doesn't match, the file did not come from this project.
+
+Every `1.2.0-beta.x` pre-release is signed with that same key as well — the debug key has not been used since 1.0.2, so there is no "debug build" floating around that could cover-install over the real one.
 
 **1.0.3 changes the signing identity**, so Android refuses to install it over 1.0.x. Uninstall the old build first — files under `/storage/emulated/0/` survive, the project registry in app data does not.
 

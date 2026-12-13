@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.3"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.4"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -1302,7 +1302,7 @@ ASTC_CEMB = [8, 6, 5, 7, 5, 4, 6, 4, 3, 5, 3, 2, 4, 2, 1, 3, 1, 2, 1]
 _ASTC_M32 = 0xffffffff
 
 
-def _astc_gb(buf, bit, ln):
+def _astc_sz(buf, bit, ln):
     """等价 C 的 getbits(): 从 buf 第 bit 位起取 ln 位(<=32)。"""
     if ln <= 0:
         return 0
@@ -1474,13 +1474,13 @@ def _astc_intseq(buf, offset, a, b, count, reverse):
         if reverse:
             p = offset - b
             while n < count:
-                out[n] = (_astc_brev8(_astc_gb(buf, p, b), b), 0)
+                out[n] = (_astc_brev8(_astc_sz(buf, p, b), b), 0)
                 n += 1
                 p -= b
         else:
             p = offset
             while n < count:
-                out[n] = (_astc_gb(buf, p, b), 0)
+                out[n] = (_astc_sz(buf, p, b), 0)
                 n += 1
                 p += b
     return out
@@ -1582,20 +1582,20 @@ def _astc_params(buf, d):
                 d.cem[i] = (((buf[3] >> (i + 1)) & 1) + cem_base - 1) << 2
             if d.part_num == 2:
                 d.cem[0] |= (buf[3] >> 3) & 3
-                d.cem[1] |= _astc_gb(buf, 126 - weight_bits, 2)
+                d.cem[1] |= _astc_sz(buf, 126 - weight_bits, 2)
             elif d.part_num == 3:
                 d.cem[0] |= (buf[3] >> 4) & 1
-                d.cem[0] |= _astc_gb(buf, 122 - weight_bits, 2) & 2
-                d.cem[1] |= _astc_gb(buf, 124 - weight_bits, 2)
-                d.cem[2] |= _astc_gb(buf, 126 - weight_bits, 2)
+                d.cem[0] |= _astc_sz(buf, 122 - weight_bits, 2) & 2
+                d.cem[1] |= _astc_sz(buf, 124 - weight_bits, 2)
+                d.cem[2] |= _astc_sz(buf, 126 - weight_bits, 2)
             else:
                 for i in range(4):
-                    d.cem[i] |= _astc_gb(buf, 120 + i * 2 - weight_bits, 2)
+                    d.cem[i] |= _astc_sz(buf, 120 + i * 2 - weight_bits, 2)
             config_bits = 25 + d.part_num * 3
 
     if d.dual_plane:
         config_bits += 2
-        d.plane_selector = _astc_gb(
+        d.plane_selector = _astc_sz(
             buf, (130 - weight_bits - d.part_num * 3) if cem_base else (126 - weight_bits), 2)
 
     remain = 128 - config_bits - weight_bits
@@ -2018,7 +2018,7 @@ def _astc_weights(buf, d):
 
 def _astc_partition(buf, d):
     small = d.bw * d.bh < 31
-    seed = ((_astc_gb(buf, 0, 32) >> 13) & 0x3ff) | ((d.part_num - 1) << 10)
+    seed = ((_astc_sz(buf, 0, 32) >> 13) & 0x3ff) | ((d.part_num - 1) << 10)
     rnum = seed & _ASTC_M32
     rnum ^= rnum >> 15
     rnum = (rnum - ((rnum << 17) & _ASTC_M32)) & _ASTC_M32
@@ -4393,6 +4393,9 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         with LOCK:
             STATE["phase"] = "unpack"
         _log("目标: " + " + ".join(apks))
+        if any(a.lower().endswith((".xapk", ".apks", ".aab")) for a in apks):
+            apks = _expand_apk_bundle(apks)
+            _log("容器展开后待扫: " + ", ".join(os.path.basename(x) for x in apks))
         info = _apk_scan_zip(apks)
         if info["unreadable"]:
             _log("读不了(权限/损坏, 已跳过): " + ", ".join(info["unreadable"]))
@@ -4480,8 +4483,11 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         with LOCK:
             STATE["error"] = msg
             STATE["done"] = True
-        _log("APK 直解异常: " + msg)
-        traceback.print_exc()
+        if isinstance(e, BundleSpaceError):
+            _log("空间不够，已取消（不是崩溃）：" + msg)
+        else:
+            _log("APK 直解异常: " + msg)
+            traceback.print_exc()
     finally:
         while _BUNDLE_STAGES:
             _d = _BUNDLE_STAGES.pop()
@@ -4787,6 +4793,34 @@ def _guess_text_ext(raw):
     return ".txt"
 
 
+BUNDLE_FREE_MARGIN = 768 * 1024 * 1024      # 解压后至少还得留 768MB 给导出产物
+
+
+class BundleSpaceError(RuntimeError):
+    """空间不够属于"用户能处理", 不该按崩溃打 traceback。"""
+
+
+def _bundle_need(path):
+    """容器解压后的字节数。只读 zip 中央目录, 不解压数据, 10GB 包也是秒回。"""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return sum(i.file_size for i in zf.infolist()
+                       if not i.is_dir() and i.filename.lower().endswith((".apk", ".obb", ".zip")))
+    except Exception:
+        return 0
+
+
+def _sz(n):
+    n = float(n or 0)
+    if n >= 1024 ** 3:
+        return "%.2f GB" % (n / 1024 ** 3)
+    if n >= 1024 ** 2:
+        return "%.0f MB" % (n / 1024 ** 2)
+    if n >= 1024:
+        return "%.0f KB" % (n / 1024)
+    return "%d B" % n
+
+
 def _expand_apk_bundle(apks):
     """xapk / apks / aab 是容器: 里面还有 base.apk + split_*.apk + .obb。
     拆到临时目录再把内部包一起送去扫描。.obb 本身是 zip, 里面现成的图/音能被通用分支抓到;
@@ -4805,6 +4839,24 @@ def _expand_apk_bundle(apks):
             continue
         _BUNDLE_STAGES.append(tmp)
         inner, seq = [], 0
+        need = _bundle_need(a)
+        if need:
+            try:
+                free = shutil.disk_usage(tmp).free
+            except Exception:
+                free = 0
+            if free and free < need + BUNDLE_FREE_MARGIN:
+                raise BundleSpaceError(
+                    "%s 解压需要 %s，可用只剩 %s（还要留 %s 给导出产物）。"
+                    "先清点空间再来，别让手机在解压到一半时被写满。"
+                    % (os.path.basename(a), _sz(need), _sz(free), _sz(BUNDLE_FREE_MARGIN)))
+            with LOCK:
+                STATE["phase"] = "unpack_bundle"
+                STATE["processed"] = 0
+                STATE["total"] = need
+            _log("解压容器 %s: %s 待写出（可用 %s）"
+                 % (os.path.basename(a), _sz(need), _sz(free)))
+        wrote = 0
         try:
             with zipfile.ZipFile(a) as zf:
                 for inf in zf.infolist():
@@ -4817,7 +4869,16 @@ def _expand_apk_bundle(apks):
                     base = _safe_name(os.path.basename(inf.filename)) or ("part%d" % seq)
                     dst = os.path.join(tmp, "%02d_%s" % (seq, base))
                     with zf.open(inf) as src, open(dst, "wb") as f:
-                        shutil.copyfileobj(src, f, 1 << 20)
+                        while True:
+                            PAUSE_EVT.wait()
+                            buf = src.read(4 << 20)
+                            if not buf:
+                                break
+                            f.write(buf)
+                            wrote += len(buf)
+                            with LOCK:
+                                STATE["processed"] = wrote
+                                STATE["cur"] = os.path.basename(inf.filename)
                     inner.append(dst)
         except BaseException as e:
             _log("拆容器失败 %s: %r" % (os.path.basename(a), e))
@@ -6341,7 +6402,10 @@ class Handler(BaseHTTPRequestHandler):
             d["caps"] = ["apk", "apps", "etc", "astc", "pvrtc", "bc", "atc",
                          "crunch", "ktx2", "pkm", "pvr"]
             d["bundle_key"] = BUNDLE_KEY is not None
-            d["unitypy"] = {"ok": bool(_boot_unitypy()), "err": UNITYPY_ERR}
+            # 只报当前状态, 不在这里触发导入: 一触发就得等后台预热把 UnityPy 装完,
+            # 首次 /api/status 会被拖到 1.2s 以上, "秒起"就没了。
+            d["unitypy"] = {"ok": bool(UNITYPY_OK), "err": UNITYPY_ERR,
+                            "warming": UNITYPY_OK is None}
             d["native"] = {"on": NATIVE["lib"] is not None, "err": NATIVE["err"],
                            "lib": NATIVE.get("path") or "",
                            "cc": os.path.basename(_native_cc() or ""),
@@ -6672,7 +6736,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not a.lower().endswith(APK_ACCEPT_EXT):
                     self._send(200, json.dumps({"ok": False, "msg": "只接受 apk/zip/xapk/apks/aab: " + os.path.basename(a)})); return
             apk = apks[0]
-            apks = _expand_apk_bundle(apks)
+            # 只在入口做"够不够空间"的快速判断(读中央目录, 不解压);
+            # 真正的解压交给 worker, 否则 10GB 的 xapk 会把 HTTP 响应和界面一起堵死。
+            _need = sum(_bundle_need(a) for a in apks if a.lower().endswith((".xapk", ".apks", ".aab")))
+            if _need:
+                try:
+                    _free = shutil.disk_usage(ROOT_OUT).free
+                except Exception:
+                    _free = 0
+                if _free and _free < _need + BUNDLE_FREE_MARGIN:
+                    self._send(200, json.dumps({"ok": False, "msg":
+                        "空间不够：这个容器解压要 %s，可用 %s，还要留 %s 给导出产物。"
+                        "清点空间再来。" % (_sz(_need), _sz(_free), _sz(BUNDLE_FREE_MARGIN))},
+                        ensure_ascii=False)); return
             name = str(cfg.get("name") or "").strip() or os.path.splitext(os.path.basename(apk))[0]
             tname = _safe_name(name) or "apk"
             out = os.path.join(ROOT_OUT, tname)

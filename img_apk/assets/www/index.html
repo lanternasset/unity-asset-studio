@@ -422,7 +422,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.3';
+var APP_VER = '1.2.0-beta.4';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -518,6 +518,13 @@ function toggleHaptic(){
 
 try{ localLogs = JSON.parse(localStorage.getItem('unity_logs')||'[]')||[]; }catch(e){ localLogs = []; }
 
+function fmtBytes(n){
+  n = Number(n) || 0;
+  if (n >= 1073741824) return (n/1073741824).toFixed(2) + ' GB';
+  if (n >= 1048576) return (n/1048576).toFixed(0) + ' MB';
+  if (n >= 1024) return (n/1024).toFixed(0) + ' KB';
+  return n + ' B';
+}
 function renderVer(){
   const el = document.getElementById('verline');
   if(!el) return;
@@ -1606,6 +1613,7 @@ function updApk(s){
   document.getElementById('a-bar').style.width = p+'%';
   const st = document.getElementById('a-status');
   if(s.paused){ st.textContent = '已暂停，点「继续」接着跑'; }
+  else if(s.phase==='unpack_bundle'){ st.textContent = '解压安装包容器… '+fmtBytes(s.processed)+' / '+fmtBytes(s.total)+' '+(s.cur||''); }
   else if(s.phase==='unpack'){ st.textContent = '解出 APK 内数据… '+(s.cur||''); }
   else if(s.phase==='generic'){ st.textContent = '直读包内媒体… '+(s.cur||''); }
   else if(s.phase==='godot_scan'){ st.textContent = '扫描包内条目…'; }
@@ -1893,6 +1901,7 @@ setInterval(async ()=>{
     [/^待开始.*$/, "Idle"],
     [/^已启动，输出: (.*)$/, "Started, output: $1"],
     [/^出错: (.*)$/, "Error: $1"],
+    [/^解压安装包容器… (.*)$/, "Unpacking bundle container… $1"],
     [/^解出 APK 内数据… (.*)$/, "Unpacking APK data… $1"],
     [/^直读包内媒体… (.*)$/, "Collecting media from the package… $1"],
     [/^RPG Maker MV\/MZ · 扫描 www 素材…$/, "RPG Maker MV/MZ · scanning www assets…"],
@@ -2015,6 +2024,7 @@ setInterval(async ()=>{
  "正在删除…": "Deleting…",
  "已删除": "Deleted",
  "解出 APK 内数据…": "Unpacking APK…",
+ "解压安装包容器…": "Unpacking bundle container…",
  "直读包内媒体…": "Reading media in place…",
  "RPG Maker 搬运中…": "Moving RPG Maker files…",
  "已启动，输出:": "Started, output:"

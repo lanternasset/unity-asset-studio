@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r24";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r25";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -169,6 +169,20 @@ public class MainActivity extends Activity {
     private boolean hasAllFiles() {
         if (Build.VERSION.SDK_INT < 30) return true;
         try { return Environment.isExternalStorageManager(); } catch (Throwable t) { return false; }
+    }
+
+    /** 后端端口是否已经能接受连接（用来替掉盲等）。 */
+    private boolean portReady(int port) {
+        java.net.Socket sk = null;
+        try {
+            sk = new java.net.Socket();
+            sk.connect(new java.net.InetSocketAddress("127.0.0.1", port), 250);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { if (sk != null) sk.close(); } catch (Throwable ignore) {}
+        }
     }
 
     /** 首次启动解压 assets/runtime.zip 到 files/pyroot，然后在 JNI 里起 CPython。 */
@@ -192,8 +206,19 @@ public class MainActivity extends Activity {
                 rtReady = true;
                 showOverlay("正在启动 Python 解释器", 0);
                 startPythonProcess(dir);
-                Thread.sleep(1500);
-                runOnUiThread(new Runnable() { public void run() { hideOverlay(); } });
+                // 原来这里盲等 1500ms: 快机器上白等, 慢机器上还没好就撤了遮罩。
+                // 改成等端口真的接受连接, 上限 20s。
+                boolean up = false;
+                long deadline = System.currentTimeMillis() + 20000L;
+                while (System.currentTimeMillis() < deadline) {
+                    if (portReady(apiPort)) { up = true; break; }
+                    Thread.sleep(60);
+                }
+                final boolean backendUp = up;
+                runOnUiThread(new Runnable() { public void run() {
+                    hideOverlay();
+                    if (!backendUp) toast("后端 20 秒未就绪: 看「启动日志」，或杀掉重开");
+                }});
             } catch (final Throwable e) {
                 runOnUiThread(new Runnable() { public void run() { hideOverlay(); toast("运行时异常: " + e); } });
             }

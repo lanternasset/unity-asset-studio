@@ -4,6 +4,33 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.4] — 2026-12-14 · beta
+
+Startup, disk space, and the honest signing note. Three things a review of beta.2 called out, actually fixed.
+
+### Startup: 1275 ms → 273 ms
+- `/api/status` no longer calls `_boot_unitypy()`. It reports `warming: true` while the import thread works and `ok` once it lands, so the first status request stops being hostage to the 1.1 s UnityPy import
+- new `tools/bench_start.py`: cold-start benchmark, 5 runs, basis = process start → first HTTP 200. Result on x86_64 / CPython 3.12.11: median **273 ms** (263–289), against 1275 ms on beta.3
+- the shell stopped sleeping: `Thread.sleep(1500)` is replaced by a `portReady()` poll every 60 ms, overlay drops when the port accepts, 20 s ceiling. Fast devices no longer wait 1.5 s for nothing; slow ones no longer get the overlay pulled before the backend is actually up
+
+### Disk space (from beta.3 review, kept here for the record)
+- `_bundle_need()` reads only the zip central directory to get a real byte figure before expanding — no extraction to find out
+- entry-side preflight returns `ok:false` in milliseconds when there isn't room; the worker re-checks and raises `BundleSpaceError`, which is caught and reported as "空间不够，已取消（不是崩溃）" with no traceback
+- expansion moved off the request thread into `_apk_worker`; that is the actual fix for the "UI looks frozen" complaint, since a 10 GB XAPK unpacked synchronously blocks the HTTP response and the UI with it
+- progress goes to `STATE` as `phase=unpack_bundle` with byte counts, 4 MB chunks, pause-aware; the frontend formats it through `fmtBytes()`
+
+### Verified
+- forced space failure (`BUNDLE_FREE_MARGIN=1e18`): Chinese error, zero output, zero temp dirs left, stderr length 0
+- synthetic XAPK: `_bundle_need` 743 B, expands to base/split/obb with base first, `assets/res/bg.png` and `music.ogg` both extracted, staging cleaned
+- `bench_start.py --runs 5`: 5/5 success, median 273 ms. One flake in an earlier run was a stale `$HOME/.ual_port` — the script now deletes it before each run
+- frontend `node --check` on both script blocks
+
+### Docs
+- README (en + zh): new **Startup** section with both benchmark rows and the import breakdown; signing section now states that every `1.2.0-beta.x` is signed with the release key, not the debug key
+
+### Not in this build
+- UnityCN private encryption: still unsupported, UnityPy 1.25.4 has no code path for it. Needs a real Chinese-build APK to go further; not shipping a guess
+
 ## [1.2.0-beta.3] — 2026-12-14 · beta
 
 Mesh → OBJ. The one asset class the desktop tools always had and this one did not.
