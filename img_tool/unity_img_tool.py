@@ -19,7 +19,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.21"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.22"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -1250,6 +1250,23 @@ def _godot_etc(data, w, h):
     return None, None, 0
 
 
+# 未压缩格式的每像素字节数。表里没有的格式号一律当"不认识", 只走反推。
+UNITY_RAW_BPP = {
+    1: 1,    # Alpha8
+    2: 2,    # ARGB4444
+    3: 3,    # RGB24
+    4: 4,    # RGBA32
+    5: 4,    # ARGB32
+    7: 2,    # RGB565
+    8: 3,    # BGR24
+    9: 2,    # R16
+    13: 2,   # RGBA4444
+    14: 4,   # BGRA32
+    62: 2,   # RG16
+    63: 1,   # R8
+}
+
+
 def _unity_tex_fallback_impl(t, raw_bytes=None):
     """UnityPy 的 .image 解不出时, 用自带解码器兜底(ETC/ETC2/EAC、ASTC、PVRTC)。
     raw_bytes 给了就用它, 不再去读 t.image_data —— 流式贴图那个字段是空的,
@@ -1333,26 +1350,52 @@ def _unity_tex_fallback_impl(t, raw_bytes=None):
                 px = bytearray(px)
                 px[3::4] = b"\xff" * (w * h)
             return (Image.frombytes("RGBA", (w, h), bytes(px)), pk.upper() + tag)
-        # 走到这里说明: 格式号不认识 / 解码器缺失, 但字节数能对上 w*h*N。
-        # 那就是数据完整、只是没人按像素还原 —— 按字节数反推通道数直接出图,
-        # 比把 272MB 原始体原样丢进"未转换"有用得多。
-        # 注意必须排在所有压缩格式判断之后: ASTC 4x4 与 BC7 也是 1 字节/像素,
-        # 但它们在上面已经 return, 不会误判。
         npx = w * h
         nb = len(raw)
+        # 已知的未压缩格式: 字节数必须精确够, 差一个就判定残缺、宁可归档也不出花图。
+        # 这里以前会把 RGBA32 少 1 字节降级成 RGB24 出图 —— 出来是一张错位花图,
+        # 比"未转换"更糟, 因为看起来像成功了。
+        if fmt in UNITY_RAW_BPP:
+            need = npx * UNITY_RAW_BPP[fmt]
+            if nb < need:
+                return (None, None)
+            try:
+                _px = bytes(raw[:need])
+                if fmt == 4:
+                    return (Image.frombytes("RGBA", (w, h), _px), "未压缩 RGBA32")
+                if fmt == 3:
+                    return (Image.frombytes("RGB", (w, h), _px), "未压缩 RGB24")
+                if fmt in (5, 14):        # ARGB32 / BGRA32: 字节序是 B,G,R,A
+                    _im = Image.frombytes("RGBA", (w, h), _px)
+                    _b, _g, _r, _a = _im.split()
+                    return (Image.merge("RGBA", (_r, _g, _b, _a)),
+                            "未压缩 " + ("ARGB32" if fmt == 5 else "BGRA32"))
+                if fmt == 8:              # BGR24
+                    _im = Image.frombytes("RGB", (w, h), _px)
+                    _b, _g, _r = _im.split()
+                    return (Image.merge("RGB", (_r, _g, _b)), "未压缩 BGR24")
+                if fmt in (1, 63):        # Alpha8 / R8
+                    return (Image.frombytes("L", (w, h), _px).convert("RGBA"),
+                            "未压缩 " + ("Alpha8" if fmt == 1 else "R8"))
+            except Exception:
+                return (None, None)
+            return (None, None)           # 4444/565/R16 等: 不硬猜, 留给归档
+        # 格式号不认识、解码器也没有, 但字节数能对上 w*h*N —— 这时才按通道数反推。
+        # 必须排在所有压缩格式判断之后: ASTC 4x4 与 BC7 也是 1 字节/像素,
+        # 但它们在上面已经 return, 不会被抢。
         if nb >= npx:
             try:
                 if nb >= npx * 4:
                     return (Image.frombytes("RGBA", (w, h), bytes(raw[:npx * 4])),
-                            "未压缩 RGBA32 · 按字节数反推")
+                            "未知格式 · 按 4 通道反推")
                 if nb >= npx * 3:
                     return (Image.frombytes("RGB", (w, h), bytes(raw[:npx * 3])),
-                            "未压缩 RGB24 · 按字节数反推")
+                            "未知格式 · 按 3 通道反推")
                 if nb >= npx * 2:
                     return (Image.frombytes("LA", (w, h), bytes(raw[:npx * 2])),
-                            "双通道 · 按字节数反推")
+                            "未知格式 · 按 2 通道反推")
                 return (Image.frombytes("L", (w, h), bytes(raw[:npx])),
-                        "单通道 · 按字节数反推")
+                        "未知格式 · 按 1 通道反推")
             except Exception:
                 pass
         return (None, None)

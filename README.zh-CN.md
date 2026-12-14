@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.2.0-beta.21.apk` —— 67.98 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.2.0-beta.22.apk` —— 67.98 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -104,7 +104,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 | **序列帧转视频** | FFmpeg 合成，可挂音频轨 |
 | **素材库** | 手势缩放灯箱、音频播放器、类型筛选、文件名搜索 |
 | **断点续跑** | 中断后按文件名跳过已有产物、不解码，重跑只要几秒 |
-| **运行时自检** | **47 项完整功能测试**，分 L0~L5 六层：L0 运行时底座（解释器、Pillow 读写、UnityPy、原生纹理解码真解 BC1 块逐像素比对、三个大库 dlopen、ffmpeg 实跑实编、vgmstream CLI 正反测 + 内嵌 CRI ADX 真解成 WAV、输出目录可写、启动耗时）；L1 容器与引擎（假 APK 直解分类、Cocos/Ren’Py/Unreal/RPG Maker/Godot 识别含反例）；L2 资源导出（组件/材质/着色器、GLB 结构、导出回执、空间预检、素材库 MIME、贴图关联、产物体检判坏、贴图限流防 OOM、日志折叠、全源码格式化占位符静态核对）；L3 流数据与合并（`.resS` 补注册、合并顶点表对齐、贴图全链 mock→PNG→GLB）；L4 前端与壳（i18n 覆盖：每个 `mvT()` 必须有英文；素材库分类规则；路径穿越防护）；L5 并发与清理（存图线程池不误报失败、HTTP 7 条路由、4 线程并发 API、断点续跑）。每项独立临时目录、结束清理；SKIP 必带原因单独计数。面板带实时进度（`k/N` + 已用/剩余），结果落 `Download/UnityAssetStudio-selfcheck.txt` / `.json`，含版本、构建标识、设备型号、Android 版本、每项期望/实际/耗时。x86 虚拟机基准 2.8 s，真机实测 **3.7 s**（43/43 全过，SKIP 0；beta.19 起 44 项，beta.20 起 47 项）|
+| **运行时自检** | **51 项完整功能测试**，分 L0~L5 六层：L0 运行时底座（解释器、Pillow 读写、UnityPy、原生纹理解码真解 BC1 块逐像素比对、三个大库 dlopen、ffmpeg 实跑实编、vgmstream CLI 正反测 + 内嵌 CRI ADX 真解成 WAV、输出目录可写、启动耗时）；L1 容器与引擎（假 APK 直解分类、Cocos/Ren’Py/Unreal/RPG Maker/Godot 识别含反例）；L2 资源导出（组件/材质/着色器、GLB 结构、导出回执、空间预检、素材库 MIME、贴图关联、产物体检判坏、贴图限流防 OOM、日志折叠、全源码格式化占位符静态核对）；L3 流数据与合并（`.resS` 补注册、合并顶点表对齐、贴图全链 mock→PNG→GLB）；L4 前端与壳（i18n 覆盖：每个 `mvT()` 必须有英文；素材库分类规则；路径穿越防护）；L5 并发与清理（存图线程池不误报失败、HTTP 7 条路由、4 线程并发 API、断点续跑）。每项独立临时目录、结束清理；SKIP 必带原因单独计数。面板带实时进度（`k/N` + 已用/剩余），结果落 `Download/UnityAssetStudio-selfcheck.txt` / `.json`，含版本、构建标识、设备型号、Android 版本、每项期望/实际/耗时。x86 虚拟机基准 2.8 s，真机实测 **3.7 s**（43/43 全过，SKIP 0；beta.19 起 44 项，beta.20 起 51 项）|
 
 ## 截图
 
@@ -150,7 +150,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
 
-出问题先点右下角 **自检**，47 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
+出问题先点右下角 **自检**，51 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
 
 ## Termux 模式（可选）
 
@@ -174,7 +174,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 | 通道 | 长什么样 | versionCode | 在哪 |
 |---|---|---|---|
 | **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
-| **测试版** | `1.2.0-beta.21` | `10200021` | 标着 *Pre-release* 的 release |
+| **测试版** | `1.2.0-beta.22` | `10200022` | 标着 *Pre-release* 的 release |
 | Alpha | 只内部用 | — | 草稿，不发布 |
 
 `versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：
@@ -184,7 +184,7 @@ versionCode = 主*10,000,000 + 次*100,000 + 修订*1,000 + pre
 pre：稳定版 = 999，测试版 = 1..998
 ```
 
-这样 `1.2.0-beta.21` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.21` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
+这样 `1.2.0-beta.22` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.22` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
 
 稳定版只在一条 beta 线安静一段时间、没有新 bug 之后才切。必须尽快到稳定用户手里的修复走 `1.1.x`，其余都攒到下一条 beta。
 

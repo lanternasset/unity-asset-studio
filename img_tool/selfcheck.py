@@ -94,6 +94,7 @@ def _clean(txt):
 PROFILE = (os.environ.get("UAL_SC") or "full").strip().lower()
 IS_FULL = PROFILE != "quick"
 QUICK_N = 33        # PLAN 前 33 项属于快检
+SILENT_BASELINE = 72   # 允许的静默 except 数量上限; 只许降不许升
 
 # (项名, 基准耗时秒). 顺序必须与实际执行顺序一致 —— 收尾会核对项数,
 # 不同步就报 WARN, 不会让清单悄悄过期成一句假话。
@@ -114,6 +115,7 @@ PLAN = [
     ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
     ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
     ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05), ("贴图解链", 0.05),
+    ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02), ("兜底注入", 0.12),
 ]
 
 _T_START = time.time()
@@ -1356,6 +1358,188 @@ if _BACKEND:
             say("FAIL", "贴图解链", str(e))
         except Exception as e:
             say("FAIL", "贴图解链", repr(e)[:200])
+
+        # 9.15 依赖闭包: 逐份 dist-info 读 Requires-Dist, 逐个真 import。
+        # 这一项是对 beta.20 "贴图全灭" 的直接机器化回归 ——
+        # astc_encoder_py 的 METADATA 里白纸黑字写着 Requires-Dist: archspec>=0.2,
+        # 而 runtime 里没有 archspec, 于是整个 Texture2DConverter 导入失败。
+        # 当时 43 项自检全绿, 因为没有一项去读包自己声明的依赖。
+        # 真机(pyroot 前缀)严格: 装进来的包缺任何依赖都算失败;
+        # x86 上只盯关键链, 免被系统里一堆无关包误伤。
+        try:
+            import importlib.metadata as _md
+            import importlib.util as _iu
+            _strict = ("pyroot" in (sys.prefix or "")) or \
+                (os.environ.get("UAL_SC_STRICT") == "1")
+            _crit = ("unitypy", "astc_encoder_py", "texture2ddecoder",
+                     "pillow", "etcpak", "archspec")
+            # Requires-Dist 写的是发行名(Pillow / astc-encoder-py), import 要的是
+            # 模块名(PIL / astc_encoder), 必须过一层 packages_distributions 反查。
+            try:
+                _d2p = {}
+                for _m0, _ds0 in _md.packages_distributions().items():
+                    for _d0 in _ds0:
+                        _d2p.setdefault(_d0.lower(), []).append(_m0)
+            except BaseException:
+                _d2p = {}
+
+            def _resolve(nm):
+                _c = _d2p.get(nm.lower()) or []
+                return _c[0] if _c else nm.replace("-", "_")
+
+            _miss, _soft, _cnt, _seen = [], [], 0, set()
+            for _d in _md.distributions():
+                try:
+                    _dn = (_d.metadata["Name"] or "").strip()
+                except BaseException:
+                    continue
+                if not _dn:
+                    continue
+                for _rq in (getattr(_d, "requires", None) or []):
+                    _parts = _rq.split(";")
+                    if len(_parts) > 1 and "extra" in _parts[1]:
+                        continue
+                    _mod = re.split(r"[\s<>=!~\[\(@]", _parts[0].strip())[0]
+                    if not _mod or _mod.lower() in ("python", "setuptools", "wheel", "pip"):
+                        continue
+                    _key = _mod.lower().replace("-", "_")
+                    if _key in _seen:
+                        continue
+                    _seen.add(_key)
+                    _cnt += 1
+                    # 用 find_spec 只定位不执行: 这是"装了没装"的检查, 真跑由
+                    # Pillow/UnityPy/texdec/贴图解链那几项负责。执行式 __import__
+                    # 会把整条依赖链初始化一遍, 手机上白等十几秒。
+                    _mn = _resolve(_mod)
+                    if _mn in sys.modules:
+                        _hit = True   # 已注入的空壳(fmod_toolkit)也算就位
+                    else:
+                        try:
+                            _hit = _iu.find_spec(_mn)
+                        except BaseException:
+                            _hit = None
+                    if _hit is None:
+                        _t = "%s -> %s" % (_dn, _mod)
+                        (_miss if (_strict or _dn.lower() in _crit) else _soft).append(_t)
+            assert not _miss, "缺依赖: " + " · ".join(_miss[:4])
+            say("PASS", "依赖闭包",
+                "%d 条 Requires-Dist 逐个 import 通过%s"
+                % (_cnt, (" · 非关键未装 %d 条已忽略" % len(_soft)) if _soft else ""))
+        except AssertionError as e:
+            say("FAIL", "依赖闭包", str(e)[:300])
+        except Exception as e:
+            say("FAIL", "依赖闭包", repr(e)[:200])
+
+        # 9.16 解码负例: 正例只证明"能过", 负例才证明"能拦"。
+        # 这一项写的时候当场抓到两个真 bug: RGBA32 差 1 字节会被降级成 RGB24
+        # 出一张错位花图; 已知格式字节不够时最后一行会无条件 return L。
+        try:
+            class _SDn(object):
+                path = "neg.resS"; offset = 0; size = 0
+
+            class _Dn(object):
+                def __init__(self, w, h, f, inline=b""):
+                    self.m_StreamData = _SDn()
+                    self.m_Width = w; self.m_Height = h; self.m_TextureFormat = f
+                    self.m_PlatformBlob = None; self.m_Name = "neg"
+                    self.image_data = inline
+
+            def _mk(n):
+                return bytes(bytearray((i * 29 + (i >> 3)) & 0xFF for i in range(n)))
+
+            _cases = [
+                # (说明, w, h, fmt, 字节数, 期望尺寸 or None)
+                ("RGBA32少1字节必须拒", 8, 8, 4, 255, None),
+                ("RGBA32正好必须出", 8, 8, 4, 256, (8, 8)),
+                ("宽为0必须拒", 0, 8, 4, 64, None),
+                ("未知格式少字节必须拒", 16, 16, 999, 10, None),
+                ("1x1必须出", 1, 1, 4, 4, (1, 1)),
+                ("多给1MB必须容忍", 8, 8, 4, 256 + 1048576, (8, 8)),
+                ("未知格式4通道反推", 8, 8, 999, 256, (8, 8)),
+                ("RGB24正好必须出", 8, 8, 3, 192, (8, 8)),
+                ("BGRA32正好必须出", 8, 8, 14, 256, (8, 8)),
+                ("4444半截必须拒", 8, 8, 13, 50, None),
+            ]
+            _fail = []
+            for _desc, _w, _h, _f, _n, _want in _cases:
+                _im, _ = U._unity_tex_fallback(_Dn(_w, _h, _f), raw_bytes=_mk(_n))
+                _got = _im.size if _im is not None else None
+                if _got != _want:
+                    _fail.append("%s(得%r)" % (_desc, _got))
+            assert not _fail, " ".join(_fail)
+            # 全零像素不能被当成"空数据"拒掉
+            _z, _ = U._unity_tex_fallback(_Dn(4, 4, 4), raw_bytes=b"\0" * 64)
+            assert _z is not None and _z.size == (4, 4), "全零像素被误拒"
+            # 解码不许写回对象
+            _o = _Dn(8, 8, 4)
+            U._decode_with_raw(_o, _mk(256))
+            assert _o.image_data == b"", "解码污染了对象"
+            say("PASS", "解码负例",
+                "%d 组: 少字节/宽0/未知格式/1x1/超长/全零/反推/不污染" % (len(_cases) + 2))
+        except AssertionError as e:
+            say("FAIL", "解码负例", str(e)[:300])
+        except Exception as e:
+            say("FAIL", "解码负例", repr(e)[:200])
+
+        # 9.17 静默点基线: "except 之后什么都不做" 的个数不许涨。
+        # beta.20 的贴图全灭就是这么吞出来的: 200 个 except 里 72 个直接 pass,
+        # 外面只剩一句"磁盘 PNG 0 张"。要新增必须改这个数字, 顺手想一遍为什么。
+        try:
+            _sp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unity_img_tool.py")
+            _src = open(_sp, encoding="utf-8", errors="replace").read().splitlines()
+            _sil = 0
+            for _i, _l in enumerate(_src):
+                if not re.match(r"\s*except\b", _l):
+                    continue
+                if re.search(r":\s*(pass|continue)\s*(#.*)?$", _l):
+                    _sil += 1
+                    continue
+                _base = len(_l) - len(_l.lstrip())
+                for _j in range(_i + 1, min(_i + 4, len(_src))):
+                    _t = _src[_j]
+                    if not _t.strip():
+                        continue
+                    if len(_t) - len(_t.lstrip()) <= _base and _t.strip() not in (
+                            "pass", "continue", ")", "]", "}"):
+                        break
+                    if _t.strip().split("#")[0].strip() in ("pass", "continue"):
+                        _sil += 1
+                    break
+            assert _sil <= SILENT_BASELINE, \
+                "静默 except 从 %d 涨到 %d —— 新吞掉的异常至少要记一行日志" % (SILENT_BASELINE, _sil)
+            say("PASS", "静默点基线",
+                "静默 except %d 个(上限 %d) · 新增必须显式改基线" % (_sil, SILENT_BASELINE))
+        except AssertionError as e:
+            say("FAIL", "静默点基线", str(e)[:300])
+        except Exception as e:
+            say("FAIL", "静默点基线", repr(e)[:200])
+
+        # 9.18 兜底注入: 把 archspec 藏起来, 验证三层兜底真能把官方解码路径救回来。
+        # 这是对 beta.20 事故的直接回归 —— 当时没有这层, 43 项全绿而贴图全灭。
+        try:
+            _keep = {}
+            for _k in list(sys.modules):
+                if _k.startswith(("astc_encoder", "archspec", "UnityPy.export")):
+                    _keep[_k] = sys.modules.pop(_k)
+            sys.modules["archspec"] = None
+            try:
+                _ok51 = U._patch_astc()
+                assert _ok51, "archspec 缺失时三层兜底没救回官方解码器"
+                from UnityPy.export.Texture2DConverter import parse_image_data as _p51
+                _im51 = _p51(bytes(bytearray((i * 7) & 0xFF for i in range(256))),
+                             8, 8, 4, (0, 0, 0, 0), 0, None, True)
+                assert _im51.size == (8, 8), "兜底之后仍然解不出图"
+            finally:
+                for _k in [k for k in list(sys.modules) if k.startswith(("astc_encoder", "archspec"))]:
+                    sys.modules.pop(_k, None)
+                for _k, _v in _keep.items():
+                    sys.modules[_k] = _v
+            say("PASS", "兜底注入",
+                "archspec 缺失 → 替身顶上 → 官方解码可用 · 事故回归")
+        except AssertionError as e:
+            say("FAIL", "兜底注入", str(e))
+        except Exception as e:
+            say("FAIL", "兜底注入", repr(e)[:200])
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

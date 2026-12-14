@@ -4,6 +4,52 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.22] - 2026-12-15
+
+### 自检从"证明能跑"改成"证明能抓错"
+
+上一版 47 项里 46 项绿，而贴图一张都没出。问题不在条目数量，在于**每一项都只
+验证"正确输入得到正确结果"**，没有一项验证"错误输入会被拦住"。这次补的四个
+机制，每一个都先被自己抓到过真问题才留下：
+
+**依赖闭包（48）** — 逐份 dist-info 读 `Requires-Dist`，只做 `find_spec` 定位，
+不执行。真机（`pyroot` 前缀）严格模式，任何装进来的包缺依赖直接 FAIL。
+`astc_encoder_py` 的 METADATA 白纸黑字写着 `Requires-Dist: archspec>=0.2`，
+**这一项能自动抓住 beta.20 的贴图全灭**，不需要任何人先知道 archspec 存在。
+
+**解码负例（49）** — 10 组非法输入 + 2 组约束：少 1 字节 / 宽为 0 / 未知格式
+字节不足 / 1x1 / 超长 / 全零 / 反推 / 不污染对象。
+**写这一项的时候当场抓到两个真 bug**：
+- `fmt=4` 但字节差 1 个，会被降级成 RGB24 出一张错位花图（看起来像成功）
+- 已知格式字节不够时，最后一行会无条件 `return L`
+
+修法：新增 `UNITY_RAW_BPP` 精确字节表，已知未压缩格式字节不齐一律 None，
+只有格式号完全不认识时才按通道数反推。
+
+**静默点基线（50）** — 全文件"`except` 之后什么都不做"的个数不许涨（上限 72）。
+200 个 `except` 里 72 个直接 `pass`，这就是"磁盘 PNG 0 张"查不出来的土壤。
+新增静默必须显式改这个数字，顺手想一遍为什么。
+
+**兜底注入（51）** — 运行时把 archspec 藏掉，验证 `_patch_astc` 三层兜底真的
+把官方解码路径救回来。这是对 beta.20 事故的机器化回归，不是靠记忆。
+
+### 这三个机制被验证过会红
+
+故意制造三种故障，确认对应项 FAIL 且报对地方：
+
+| 变异 | 期望 | 实际 |
+|---|---|---|
+| 跳过未压缩格式的字节检查 | 49 FAIL | `RGBA32少1字节必须拒(得(8, 8))` |
+| 新增一个 `except: pass` | 50 FAIL | `静默 except 从 72 涨到 73` |
+| 删掉 archspec 替身兜底 | 51 FAIL | `archspec 缺失时三层兜底没救回官方解码器` |
+| 伪造 `Requires-Dist: definitely_missing_mod` | 48 FAIL | `fakepkg -> definitely_missing_mod` |
+
+### 已知未处理
+
+- 未转换纹理的总体积上限仍未做
+- 加载 28.9 s / 内存峰值 2.5 GB 未动
+- 贴图朝向对不对，等真包出图后拿原图对照
+
 ## [1.2.0-beta.21] - 2026-12-15
 
 ### 修掉一个从第一天就在的打包错误：内置运行时缺 archspec
