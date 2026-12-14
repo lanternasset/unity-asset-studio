@@ -4,6 +4,50 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.20] - 2026-12-15
+
+### 修：拿到流数据字节之后的那一步(贴图 0 张的真正断点)
+- 旧写法是 `data.image_data = _rawb` 再读 `data.image`。这条路能走通, 但拿到的字节
+  又被写回对象、再触发一次 property 读取, 中间任何一步异常都被
+  `except Exception: im = None` 吞掉, 日志一个字都不留 —— 于是 251 张贴图静默失败,
+  外面只能看到「磁盘已有 PNG 0 张」。
+- 改成 `_decode_with_raw(data, raw)`: 拿到的字节直接喂解码器, 先走 UnityPy 官方
+  `parse_image_data`(完整 CONV_TABLE + flip), 它不认的再走自带解码器。**不再写回对象。**
+- `_unity_tex_fallback(t, raw_bytes=None)` 新增外部字节入口, 流式贴图不用再假设
+  `t.image_data` 有值。
+
+### 修：未压缩纹理明明有完整字节却被判"未转换"(272.8 MB)
+- 加一条按字节数反推通道数的兜底: 格式号不认识 / 解码器缺失, 但 `len(raw) >= w*h*4`
+  时直接按 RGBA32 还原, 3 通道按 RGB24, 2 通道按 LA, 1 通道按 L。
+- 该分支排在所有压缩格式判断之后, ASTC 4x4 与 BC7 同样是 1 字节/像素, 但它们在前面
+  已经 return, 不会被抢走(自检有反向断言)。
+- 字节连 1 通道都不够时**照样拒绝**, 不出半张花图。
+
+### 修：`data.image` 失败不再静默
+- 新增 `_img_diag()`, 每次失败打一行: 宽高 / 格式号+可读名 / 内联字节数 /
+  m_CompleteImageSize / mip 数 / StreamData 的 path-offset-size / 异常类型与消息 /
+  判定(缺字节? 还是格式不认?)。前 6 条进日志。
+
+### 修：`_stream_bytes` 补齐 docstring 承诺但没实现的兜底
+- 原来只到「cab 是 SerializedFile 就用它的 reader」。现在补上:
+  d) 遍历 `env.files` 里的 BundleFile, 按 entry 名再找一遍;
+  e) 最后直接读 stage 目录里的真实文件。
+- 命中时前 3 次打日志: 走的哪一层、读了多少字节、图的宽高与格式。
+
+### 修：未转换归档用的是"真的那份字节"
+- 以前落 `.bin` 时重新读 `data.image_data`, 流式贴图那个字段本来就是空的, 于是
+  已经拿到字节但解码失败的图被误报成「缺流数据」。现在用本轮实际取到的字节。
+
+### 自检 46 项
+- 新增「流式贴图直解」: 真 Texture2D(内联为空) + 内存 cab → 取字节 → 直接解码,
+  断言像素逐字节一致(含 flip)、且不写回对象。
+- 新增「像素反推兜底」: RGBA32/RGB24 还原、字节不足必须拒绝、不抢 ETC2。
+- 「流数据兜底」从 4 组扩到 6 组: 加 bundle_entry 与磁盘两层。
+
+### 已知未处理
+- 未转换纹理的总体积上限仍未做(本次修完后真正落 .bin 的应该会大幅减少)。
+- 加载 28.9 s / 内存峰值 2.5 GB 未动。
+
 ## [1.2.0-beta.19] - 2026-12-15
 
 ### 修：APK 直解页「成功」显示 `true`

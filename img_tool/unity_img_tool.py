@@ -19,7 +19,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.19"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.20"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -1180,16 +1180,17 @@ def _godot_etc(data, w, h):
     return None, None, 0
 
 
-def _unity_tex_fallback(t):
+def _unity_tex_fallback(t, raw_bytes=None):
     """UnityPy 的 .image 解不出时, 用自带解码器兜底(ETC/ETC2/EAC、ASTC、PVRTC)。
-    返回 (PIL 图, 描述) ;解不了返回 (None, None)。"""
+    raw_bytes 给了就用它, 不再去读 t.image_data —— 流式贴图那个字段是空的,
+    而调用方手里往往已经有真字节了。返回 (PIL 图, 描述); 解不了返回 (None, None)。"""
     try:
         fmt = int(getattr(t, "m_TextureFormat", -1))
         w = int(getattr(t, "m_Width", 0))
         h = int(getattr(t, "m_Height", 0))
         if w <= 0 or h <= 0 or w > 8192 or h > 8192:
             return (None, None)
-        raw = t.image_data
+        raw = raw_bytes if raw_bytes is not None else t.image_data
         if not raw:
             return (None, None)
         nat = NATIVE["lib"] is not None
@@ -1262,6 +1263,28 @@ def _unity_tex_fallback(t):
                 px = bytearray(px)
                 px[3::4] = b"\xff" * (w * h)
             return (Image.frombytes("RGBA", (w, h), bytes(px)), pk.upper() + tag)
+        # 走到这里说明: 格式号不认识 / 解码器缺失, 但字节数能对上 w*h*N。
+        # 那就是数据完整、只是没人按像素还原 —— 按字节数反推通道数直接出图,
+        # 比把 272MB 原始体原样丢进"未转换"有用得多。
+        # 注意必须排在所有压缩格式判断之后: ASTC 4x4 与 BC7 也是 1 字节/像素,
+        # 但它们在上面已经 return, 不会误判。
+        npx = w * h
+        nb = len(raw)
+        if nb >= npx:
+            try:
+                if nb >= npx * 4:
+                    return (Image.frombytes("RGBA", (w, h), bytes(raw[:npx * 4])),
+                            "未压缩 RGBA32 · 按字节数反推")
+                if nb >= npx * 3:
+                    return (Image.frombytes("RGB", (w, h), bytes(raw[:npx * 3])),
+                            "未压缩 RGB24 · 按字节数反推")
+                if nb >= npx * 2:
+                    return (Image.frombytes("LA", (w, h), bytes(raw[:npx * 2])),
+                            "双通道 · 按字节数反推")
+                return (Image.frombytes("L", (w, h), bytes(raw[:npx])),
+                        "单通道 · 按字节数反推")
+            except Exception:
+                pass
         return (None, None)
     except Exception:
         return (None, None)
@@ -5685,11 +5708,26 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 STATE["aok"] += 1; STATE["ok"] += 1
                 else:
                     im = None
+                    # 这张图最终拿到的原始像素字节(内联或流式), 未转换归档要用它。
+                    # 不能再从 data.image_data 读第二遍: 流式贴图那个字段本来就是空的,
+                    # 读它只会把"已经拿到字节但解码失败"误报成"缺流数据"。
+                    _got_raw = None
+                    try:
+                        _got_raw = data.image_data or None
+                    except Exception:
+                        _got_raw = None
                     _td = time.time()
                     try:
                         im = data.image
-                    except Exception:
+                    except Exception as _ie:
                         im = None
+                        # 这里以前是裸 except: 251 张贴图静默失败, 日志一个字都没有,
+                        # 只能靠猜。现在把宽高/格式/内联字节数/流数据全打出来。
+                        with LOCK:
+                            _dn = STATE.get("imgdiag", 0)
+                            STATE["imgdiag"] = _dn + 1
+                        if _dn < 6:
+                            _log("解码失败 #%d: %s" % (_dn + 1, _img_diag(data, _ie)))
                     T_STAT["decode"] += time.time() - _td
                     if im is None:
                         # L3: UnityPy 解不出的压缩纹理(ETC/ETC2/EAC、ASTC、PVRTC)走自带解码器
@@ -5717,28 +5755,36 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                         except Exception as _e:
                             _rawb, _why = None, "调用异常 %r" % (_e,)
                         if _rawb:
+                            _got_raw = _rawb
+                            with LOCK:
+                                STATE["sdhit"] = STATE.get("sdhit", 0) + 1
+                                _hn = STATE["sdhit"]
+                            # 前 3 次命中把来源写清楚: 走的是哪一层、读了多少字节。
+                            if _hn <= 3:
+                                _log("流数据命中 #%d: %s · %s · %d 字节 · %dx%d fmt=%s"
+                                     % (_hn, getattr(data, "m_Name", ""), _why, len(_rawb),
+                                        getattr(data, "m_Width", 0),
+                                        getattr(data, "m_Height", 0),
+                                        getattr(data, "m_TextureFormat", "?")))
+                            # 不写回 data.image_data: 那个字段对 ObjectReader 造出来的实例
+                            # 未必是普通属性, 而且写回还得再触发一次 property 读取。
+                            # 拿到的字节直接喂解码器, 少一层、也不会污染共享对象。
                             try:
-                                data.image_data = _rawb
-                                im = data.image
-                            except Exception:
+                                im = _decode_with_raw(data, _rawb)
+                            except Exception as _de:
                                 im = None
-                            T_STAT["decode"] += 0.0
-                            if im is None:
-                                _t1 = time.time()
-                                im, dlbl = _unity_tex_fallback(data)
-                                T_STAT["decode"] += time.time() - _t1
-                                if im is not None:
-                                    with LOCK:
-                                        STATE["etcdec"] = STATE.get("etcdec", 0) + 1
-                                        n_etc = STATE["etcdec"]
-                                    if n_etc <= 8:
-                                        _log("流数据补取后解出 %s · %s · %dx%d"
-                                             % (getattr(data, "m_Name", ""), dlbl,
-                                                getattr(data, "m_Width", 0),
-                                                getattr(data, "m_Height", 0)))
+                                if _hn <= 3:
+                                    _log("流数据已取到 %d 字节但解码失败: %s: %s"
+                                         % (len(_rawb), type(_de).__name__, str(_de)[:80]))
                             if im is not None:
                                 with LOCK:
-                                    STATE["sdhit"] = STATE.get("sdhit", 0) + 1
+                                    STATE["etcdec"] = STATE.get("etcdec", 0) + 1
+                                    n_etc = STATE["etcdec"]
+                                if n_etc <= 8:
+                                    _log("流数据补取后解出 %s · %dx%d"
+                                         % (getattr(data, "m_Name", ""),
+                                            getattr(data, "m_Width", 0),
+                                            getattr(data, "m_Height", 0)))
                         else:
                             with LOCK:
                                 STATE["sdfail"] = STATE.get("sdfail", 0) + 1
@@ -5753,11 +5799,12 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             _fmt = int(getattr(data, "m_TextureFormat", -1))
                         except Exception:
                             pass
-                        _raw = None
-                        try:
-                            _raw = data.image_data
-                        except Exception:
-                            pass
+                        _raw = _got_raw
+                        if _raw is None:
+                            try:
+                                _raw = data.image_data or None
+                            except Exception:
+                                _raw = None
                         _nmx = _safe_name(getattr(data, "m_Name", "")) or "tex"
                         if _raw:
                             _lbl = _unity_fmt_label(_fmt)
@@ -7505,6 +7552,72 @@ def _tex_png_bytes(pid, png_index, by_pid, max_side=None):
 
 
 
+def _decode_with_raw(data, raw):
+    """拿外部给的原始像素字节解码。返回 PIL 图或 None。
+
+    先走 UnityPy 官方 parse_image_data(它有完整的 CONV_TABLE 与 flip),
+    它不认的格式再走自带解码器(_unity_tex_fallback 的 raw_bytes 入口)。
+    这样调用方永远不需要写回 data.image_data。
+    """
+    try:
+        from UnityPy.export.Texture2DConverter import parse_image_data as _pid
+        _or = getattr(data, "object_reader", None)
+        _ver = getattr(_or, "version", (0, 0, 0, 0)) if _or is not None else (0, 0, 0, 0)
+        _plat = getattr(_or, "platform", 0) if _or is not None else 0
+        im = _pid(raw, int(getattr(data, "m_Width", 0) or 0),
+                  int(getattr(data, "m_Height", 0) or 0),
+                  int(getattr(data, "m_TextureFormat", -1)),
+                  _ver, _plat, getattr(data, "m_PlatformBlob", None), True)
+        if im is not None:
+            return im
+    except Exception:
+        pass
+    im, _lbl = _unity_tex_fallback(data, raw_bytes=raw)
+    return im
+
+
+def _img_diag(data, exc):
+    """一张解不出的贴图的全部关键字段压成一行: 一次就能分出是缺字节还是格式不认。"""
+    try:
+        w = int(getattr(data, "m_Width", 0) or 0)
+        h = int(getattr(data, "m_Height", 0) or 0)
+    except Exception:
+        w = h = 0
+    try:
+        fmt = int(getattr(data, "m_TextureFormat", -1))
+    except Exception:
+        fmt = -1
+    try:
+        inline = len(data.image_data or b"")
+    except Exception:
+        inline = -1
+    comp = getattr(data, "m_CompleteImageSize", -1)
+    mip = getattr(data, "m_MipCount", -1)
+    sd = getattr(data, "m_StreamData", None)
+    sp = str(getattr(sd, "path", "") or "") if sd is not None else ""
+    soff = getattr(sd, "offset", -1) if sd is not None else -1
+    ssz = getattr(sd, "size", -1) if sd is not None else -1
+    try:
+        lbl = _unity_fmt_label(fmt)
+    except Exception:
+        lbl = "?"
+    npx = w * h
+    if inline < 0:
+        verdict = "内联字节读不出"
+    elif not npx:
+        verdict = "宽或高为 0"
+    elif inline >= npx * 4:
+        verdict = "内联字节够 RGBA32, 是格式/解码器不认"
+    elif inline > 0:
+        verdict = "内联 %dB, RGBA32 要 %dB, 差 %d" % (inline, npx * 4, npx * 4 - inline)
+    else:
+        verdict = "无内联字节(纯流式)"
+    return ("%s · %dx%d fmt=%s(%s) · 内联=%dB complete=%s mip=%s · "
+            "stream=%r off=%s size=%s · %s: %s · 判定: %s"
+            % (getattr(data, "m_Name", ""), w, h, fmt, lbl, inline, comp, mip,
+               sp, soff, ssz, type(exc).__name__, str(exc)[:70], verdict))
+
+
 # ===================== 流数据兜底(Texture2D.m_StreamData) =====================
 def _stream_bytes(data, af):
     """按 m_StreamData 取原始字节。返回 (bytes|None, 说明)。
@@ -7573,7 +7686,55 @@ def _stream_bytes(data, af):
             why += " · %s 短读 %d/%d" % (cand, len(b or b""), size)
         except Exception as e:
             why += " · %s %r" % (cand, e)
-    return None, why[:260]
+
+    # d) docstring 早就写了"遍历 env.files 里的 bundle", 但代码一直没实现。
+    #    有些 Unity 版本 cabs 里只有 SerializedFile, .resS 只挂在 BundleFile.files 上。
+    _want = (base, os.path.splitext(base)[0] + ".resource",
+             os.path.splitext(base)[0] + ".resS", os.path.splitext(base)[0] + ".ress")
+    try:
+        for _fn, _fo in list(getattr(env, "files", {}).items()):
+            _sub = getattr(_fo, "files", None)
+            if not isinstance(_sub, dict):
+                continue
+            for _en, _eo in list(_sub.items()):
+                _eb = os.path.basename(str(_en).replace("\\", "/"))
+                if _eb not in _want:
+                    continue
+                _rd = _eo if hasattr(_eo, "read_bytes") else getattr(_eo, "reader", None)
+                if _rd is None:
+                    continue
+                try:
+                    _rd.Position = off
+                    _b = _rd.read_bytes(size)
+                    if _b and len(_b) >= size:
+                        return bytes(_b[:size]), "bundle_entry(%s)" % _eb
+                    why += " · bundle %s 短读 %d/%d" % (_eb, len(_b or b""), size)
+                except Exception as _e:
+                    why += " · bundle %s %r" % (_eb, _e)
+    except Exception as _e:
+        why += " · 遍历 bundle %r" % (_e,)
+
+    # e) 最后一道: stage 目录里真有同名文件就直接读盘, 不经过任何 cab 抽象。
+    try:
+        _st = str(getattr(env, "_ual_stage", "") or "")
+        if _st:
+            for _nm in (base, os.path.splitext(base)[0] + ".resource",
+                        os.path.splitext(base)[0] + ".resS"):
+                _fp = os.path.join(_st, _nm)
+                if not os.path.exists(_fp):
+                    continue
+                if os.path.getsize(_fp) < off + size:
+                    why += " · 磁盘 %s 只有 %d < %d" % (_nm, os.path.getsize(_fp), off + size)
+                    continue
+                with open(_fp, "rb") as _f:
+                    _f.seek(off)
+                    _b = _f.read(size)
+                if _b and len(_b) >= size:
+                    return bytes(_b), "disk(%s)" % _nm
+                why += " · 磁盘 %s 短读 %d/%d" % (_nm, len(_b or b""), size)
+    except Exception as _e:
+        why += " · 读盘 %r" % (_e,)
+    return None, why[:300]
 
 
 # ===================== Mesh -> GLB(带贴图, 手机可直接看) =====================

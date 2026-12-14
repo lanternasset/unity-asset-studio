@@ -113,7 +113,7 @@ PLAN = [
     ("HTTP 路由", 0.80), ("并发 API", 0.40), ("APK 直解链路", 0.25),
     ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
     ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
-    ("i18n 覆盖", 0.25), ("流数据兜底", 0.05),
+    ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05),
 ]
 
 _T_START = time.time()
@@ -1204,11 +1204,131 @@ if _BACKEND:
             _b4, _w4 = U._stream_bytes(_D13(), _AF11(_env11))
             assert _b4 is None and "StreamData" in _w4, "无 StreamData 分支不对: %s" % (_w4,)
 
-            say("PASS", "流数据兜底", "内存 cab / cab.reader / 短读拒绝 / 无流数据 4 组断言全过")
+            # e) 只在 BundleFile.files 里挂着、cabs 里没有的情况下也要能取到
+            class _Bun11(object):
+                def __init__(self, files):
+                    self.files = files
+
+            _env13 = U.UnityPy.Environment()
+            _env13.files["x.unity3d"] = _Bun11(
+                {"CAB-abc/tex.resS": _EBR11(_blob11)})
+            _b5, _w5 = U._stream_bytes(_D11(), _AF11(_env13))
+            assert _b5 == _blob11[16:48], "bundle_entry 兜底失败: %r / %s" % (_b5, _w5)
+            assert "bundle_entry" in _w5, "bundle 兜底没说明来源: %s" % (_w5,)
+
+            # f) 最后一道: stage 目录里的真实文件
+            import tempfile as _tf
+            _sd11 = _tf.mkdtemp(prefix="ual_sc11_")
+            with open(os.path.join(_sd11, "tex.resS"), "wb") as _f:
+                _f.write(_blob11)
+            _env14 = U.UnityPy.Environment()
+            _env14._ual_stage = _sd11
+            _b6, _w6 = U._stream_bytes(_D11(), _AF11(_env14))
+            assert _b6 == _blob11[16:48], "磁盘兜底失败: %r / %s" % (_b6, _w6)
+            assert "disk(" in _w6, "磁盘兜底没说明来源: %s" % (_w6,)
+            shutil.rmtree(_sd11, ignore_errors=True)
+
+            say("PASS", "流数据兜底",
+                "内存 cab / cab.reader / bundle_entry / 磁盘 / 短读拒绝 / 无流数据 6 组断言全过")
         except AssertionError as e:
             say("FAIL", "流数据兜底", str(e))
         except Exception as e:
             say("FAIL", "流数据兜底", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.12 像素反推: 格式号不认识(Unity_fmtNNNN) 或解码器缺失, 但字节数能对上
+        # w*h*N 时, 必须按通道数直接还原成图 —— 否则 272MB 原始体只能躺进"未转换"。
+        # 反过来: 字节不够时绝对不能拿半张数据糊一张花图。
+        try:
+            class _T12(object):
+                m_StreamData = None
+                m_Name = "sc12"
+
+                def __init__(self, fmt, raw, w=64, h=32):
+                    self.m_TextureFormat = fmt
+                    self.m_Width = w
+                    self.m_Height = h
+                    self.image_data = raw
+
+            _W, _H = 64, 32
+            _rgba = bytes(bytearray((i * 5) & 0xFF for i in range(_W * _H * 4)))
+
+            _im, _lbl = U._unity_tex_fallback(_T12(9999, _rgba))
+            assert _im is not None and _im.size == (_W, _H), \
+                "未知格式 + 完整 RGBA32 没出图: %r / %s" % (_im, _lbl)
+            assert "反推" in str(_lbl), "反推没写进说明: %s" % (_lbl,)
+
+            _im2, _l2 = U._unity_tex_fallback(_T12(9999, _rgba[:_W * _H * 3]))
+            assert _im2 is not None and _im2.mode == "RGB", \
+                "3 通道没还原成 RGB: %r / %s" % (_im2, _l2)
+
+            _im3, _l3 = U._unity_tex_fallback(_T12(9999, _rgba[:_W * _H // 2]))
+            assert _im3 is None, "字节连 1 通道都不够却硬出了一张图: %r" % (_im3,)
+
+            # 压缩格式不能被反推抢走(ETC2_RGB 是 0.5 字节/像素, 会小于 w*h)
+            _im4, _l4 = U._unity_tex_fallback(_T12(45, bytes(_W * _H // 2)))
+            assert _im4 is None or "ETC" in str(_l4).upper(), \
+                "ETC2 被反推逻辑抢走了: %s" % (_l4,)
+
+            say("PASS", "像素反推兜底", "RGBA32/RGB24 还原 · 字节不足拒绝 · 不抢 ETC2 · 4 组断言")
+        except AssertionError as e:
+            say("FAIL", "像素反推兜底", str(e))
+        except Exception as e:
+            say("FAIL", "像素反推兜底", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.13 流式贴图直解: 内联 image_data 是空的, 字节只在 .resS 里。
+        # 命门是"拿到字节之后"—— 不能写回 data.image_data 再读(多一层且有副作用),
+        # 必须直接把字节喂解码器出图, 并且不许污染原对象。
+        try:
+            from UnityPy.streams import EndianBinaryReader as _EBR13
+            from PIL import Image as _IMG13
+
+            _W13, _H13 = 40, 24
+            _raw13 = bytes(bytearray((i * 17) & 0xFF for i in range(_W13 * _H13 * 4)))
+
+            class _SD13(object):
+                path = "archive:/CAB-z/sharedassets0.assets.resS"
+                offset = 0
+                size = len(_raw13)
+
+            class _D13(object):
+                m_StreamData = _SD13()
+                m_Width = _W13
+                m_Height = _H13
+                m_TextureFormat = 4
+                m_PlatformBlob = None
+                m_Name = "sc13_stream"
+                image_data = b""
+
+            class _AF13(object):
+                def __init__(self, env):
+                    self.environment = env
+
+                def load_dependencies(self, names):
+                    pass
+
+            _env13 = U.UnityPy.Environment()
+            _env13.cabs["sharedassets0.assets.ress"] = _EBR13(_raw13)
+
+            _b13, _w13 = U._stream_bytes(_D13(), _AF13(_env13))
+            assert _b13 == _raw13, "流式字节没取全: %s" % (_w13,)
+
+            _im13 = U._decode_with_raw(_D13(), _b13)
+            assert _im13 is not None and _im13.size == (_W13, _H13), \
+                "拿到字节却解不出图: %r" % (_im13,)
+            # parse_image_data 默认 flip, 所以和直接构造的上下翻转图一致
+            _ref = _IMG13.frombytes("RGBA", (_W13, _H13), _raw13).transpose(
+                _IMG13.Transpose.FLIP_TOP_BOTTOM)
+            assert _im13.tobytes() == _ref.tobytes(), "解出来的像素不对(花图)"
+            assert _D13().image_data == b"", "解码过程污染了对象字段"
+
+            say("PASS", "流式贴图直解",
+                "取字节 -> 直接解码 -> 像素逐字节一致 · 不写回对象 · 4 组断言")
+        except AssertionError as e:
+            say("FAIL", "流式贴图直解", str(e))
+        except Exception as e:
+            say("FAIL", "流式贴图直解", repr(e)[:200])
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
