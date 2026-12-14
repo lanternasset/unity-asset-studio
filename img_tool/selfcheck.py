@@ -152,7 +152,9 @@ else:
 # ---- 6. vgmstream ----------------------------------------------------------
 vg = libpath("vgmstream_cli")
 if not vg:
-    say("FAIL", "vgmstream", "未找到")
+    # 内置运行时里必须有(音频解码全靠它); 纯 PC 环境没装就不该判红
+    say("FAIL" if LIBDIR else "SKIP", "vgmstream",
+        "未找到" + ("" if LIBDIR else "(非内置运行时, 跳过)"))
 else:
     try:
         r = subprocess.run([vg], capture_output=True, text=True, timeout=25)
@@ -173,6 +175,161 @@ try:
     say("PASS", "输出目录可写", root)
 except Exception as e:
     say("FAIL", "输出目录可写", repr(e))
+
+# ---- 8. 功能自检: 1.2.0 各版新加的能力 -------------------------------------
+# 全是内置 fixture, 不需要游戏包。每一项都是"真跑一遍再看结果", 不是查版本号。
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import unity_img_tool as U
+    _BACKEND = True
+except Exception as _e:
+    _BACKEND = False
+    say("FAIL", "后端模块", "import unity_img_tool 失败: %r" % (_e,))
+
+if _BACKEND:
+    _TMP = tempfile.mkdtemp(prefix="ual_sc_")
+    _KEYS = ("do_text", "do_font", "do_mono", "do_mat", "do_shader", "do_clip")
+
+    # 8.1 每类独立勾选(beta.6)
+    try:
+        a = U._kinds({})
+        assert all(a[k] for k in _KEYS), "空配置应全开"
+        b = U._kinds({"text": False, "mono": False})
+        assert (not b["do_text"]) and (not b["do_mono"]) and b["do_font"], "单项关闭不生效"
+        c = U._kinds({"misc": False, "more": False})
+        assert not any(c[k] for k in _KEYS), "旧版粗开关全关不生效"
+        d = U._kinds({"more": False, "mono": True})
+        assert d["do_mono"] and not d["do_mat"], "细项没能覆盖粗项"
+        say("PASS", "勾选开关", "6 类开关 / 4 组断言全过")
+    except AssertionError as e:
+        say("FAIL", "勾选开关", str(e))
+    except Exception as e:
+        say("FAIL", "勾选开关", repr(e)[:200])
+
+    # 8.2 组件/材质/着色器/动画 的类型树导出(beta.5)
+    try:
+        class _PP:
+            def __init__(self, cn): self._cn = cn
+            def read(self):
+                class _M: pass
+                m = _M(); m.m_ClassName = self._cn; return m
+
+        class _Obj:
+            path_id = 7001
+            def __init__(self, tree=None, raw=b"", typetree_raises=False):
+                self._tree = tree; self._raw = raw; self._raise = typetree_raises
+            def read_typetree(self):
+                if self._raise:
+                    raise ValueError("no typetree")
+                return self._tree
+            def get_raw_data(self):
+                return self._raw
+
+        d1 = os.path.join(_TMP, "组件"); os.makedirs(d1, exist_ok=True)
+        st, _ = U._export_more(_Obj({"m_Name": "Body", "m_Colors": [1, 2, 3]}), "Material", d1)
+        assert st == "ok", "材质没写出 JSON"
+        assert os.path.exists(os.path.join(d1, "Body_7001.json")), "材质 JSON 文件名不对"
+        st, _ = U._export_more(_Obj({"m_Name": "Lit", "m_Script": 'Shader "X" { SubShader {} }'}), "Shader", d1)
+        assert st == "ok" and os.path.exists(os.path.join(d1, "Lit_7001.shader")), "着色器没写出 .shader"
+        st, _ = U._export_more(_Obj({"m_Name": "", "m_Script": _PP("PlayerData")}), "MonoBehaviour", d1)
+        assert st == "ok" and os.path.exists(os.path.join(d1, "PlayerData_7001.json")), "组件没用真实类名命名"
+        st, _ = U._export_more(_Obj(None, b"\x01\x02\x03", typetree_raises=True), "Material", d1)
+        assert st == "ok" and os.path.exists(os.path.join(d1, "Material_7001.bytes")), "无类型树没落 .bytes"
+        say("PASS", "组件/材质/着色器", "类型树 JSON / .shader / 类名 / 无树落 .bytes 全过")
+    except AssertionError as e:
+        say("FAIL", "组件/材质/着色器", str(e))
+    except Exception as e:
+        say("FAIL", "组件/材质/着色器", repr(e)[:200])
+
+    # 8.3 模型 -> GLB 带贴图(beta.8), 手机 3D 预览全靠这个
+    try:
+        _obj = ("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
+                "vn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n")
+        _png = None
+        try:
+            from PIL import Image as _Im
+            import io as _io
+            _b = _io.BytesIO()
+            _Im.new("RGBA", (8, 8), (200, 40, 40, 255)).save(_b, "PNG")
+            _png = _b.getvalue()
+        except Exception:
+            pass
+        g = U._mesh_glb(_obj, "tri", _png)
+        assert g, "GLB 生成失败"
+        import struct as _st
+        m, ver, ln = _st.unpack("<III", g[:12])
+        assert m == 0x46546C67, "GLB magic 不对"
+        assert ver == 2 and ln == len(g), "GLB 头部长度与实际不符"
+        jl = _st.unpack("<I", g[12:16])[0]
+        import json as _js
+        gj = _js.loads(g[20:20 + jl].rstrip(b" "))
+        assert gj["accessors"][0]["count"] == 3, "顶点数不对"
+        assert gj["accessors"][-1]["count"] == 3, "索引数不对"
+        assert ("images" in gj) if _png else ("images" not in gj), "贴图挂载状态不对"
+        assert g[20 + jl - 1:20 + jl] in (b" ", b"}", b"]"), "JSON chunk 没用空格补齐"
+        assert U._mesh_glb("", "x") is None, "空网格应当返回 None"
+        say("PASS", "模型转 GLB", "magic/长度/顶点/索引/贴图挂载/空格补齐 全过 %d 字节" % len(g))
+    except AssertionError as e:
+        say("FAIL", "模型转 GLB", str(e))
+    except Exception as e:
+        say("FAIL", "模型转 GLB", repr(e)[:200])
+
+    # 8.4 每次导出的回执 + 产物体检(beta.7)
+    try:
+        _r = os.path.join(_TMP, "回执"); os.makedirs(os.path.join(_r, "模型"), exist_ok=True)
+        from PIL import Image as _Im2
+        _Im2.new("RGB", (4, 4), (10, 20, 30)).save(os.path.join(_r, "ok.png"))
+        _good = U._mesh_glb("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "ok")
+        with open(os.path.join(_r, "模型", "ok_1.glb"), "wb") as f:
+            f.write(_good)
+        with open(os.path.join(_r, "模型", "trunc_2.glb"), "wb") as f:
+            f.write(_good[:40])
+        with open(os.path.join(_r, "坏.wav"), "wb") as f:
+            f.write(b"")
+        U.STATE.update({"logs": []})
+        U._write_report("/fake_src", _r, time.time() - 1.0)
+        import json as _js2
+        rep = _js2.load(open(os.path.join(_r, "report.json"), encoding="utf-8"))
+        ig = rep["integrity"]
+        assert ig["checked"] >= 3, "体检样本数不对"
+        assert ig["bad"] == 2, "坏文件数应为 2(截断 GLB + 空 WAV), 实际 %d" % ig["bad"]
+        assert os.path.exists(os.path.join(_r, "文件清单.txt")), "没生成文件清单.txt"
+        say("PASS", "导出回执", "report.json + 文件清单.txt · 体检 %d 个 / 判坏 %d 个"
+            % (ig["checked"], ig["bad"]))
+    except AssertionError as e:
+        say("FAIL", "导出回执", str(e))
+    except Exception as e:
+        say("FAIL", "导出回执", repr(e)[:200])
+
+    # 8.5 空间预检(beta.3): 只读 zip 中央目录, 不真解压
+    try:
+        import zipfile as _zf
+        _z = os.path.join(_TMP, "x.zip")
+        with _zf.ZipFile(_z, "w", _zf.ZIP_DEFLATED) as z:
+            z.writestr("inner.apk", b"x" * 100000)
+        n = U._bundle_need(_z)
+        assert n == 100000, "预检字节数不对: %r" % n
+        say("PASS", "空间预检", "zip 中央目录读到 %d 字节, 未解压" % n)
+    except AssertionError as e:
+        say("FAIL", "空间预检", str(e))
+    except Exception as e:
+        say("FAIL", "空间预检", repr(e)[:200])
+
+    # 8.6 模型进素材库 + /api/file 能给对 MIME(beta.8)
+    try:
+        assert U.LIB_MIME.get(".glb") == "model/gltf-binary", "LIB_MIME 缺 .glb"
+        assert U._lib_classify("模型", "a.glb") == "model", "模型目录没归到 model 分类"
+        assert U._lib_classify(".", "b.glb") == "model", "根目录 .glb 没归到 model 分类"
+        say("PASS", "模型素材库", ".glb 分类 + MIME 就绪")
+    except AssertionError as e:
+        say("FAIL", "模型素材库", str(e))
+    except Exception as e:
+        say("FAIL", "模型素材库", repr(e)[:200])
+
+    try:
+        shutil.rmtree(_TMP, ignore_errors=True)
+    except Exception:
+        pass
 
 # ---- 汇总 -----------------------------------------------------------------
 bad = [r for r in RESULT if r[0] == "FAIL"]

@@ -84,6 +84,20 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .lib-row.sel{border-color:var(--acc);background:#12211c}
 .r-item.sel{border-color:var(--acc)}
 /* 灯箱 */
+.mv{position:fixed;left:0;right:0;top:0;bottom:0;z-index:120;display:none;flex-direction:column;
+  box-sizing:border-box;overflow:hidden;
+  background:radial-gradient(circle at 50% 38%,#22303f 0%,#0a0e13 72%)}
+.mv.show{display:flex}
+.mv-top{display:flex;align-items:center;gap:10px;padding:10px 12px;color:#e8eef5;box-sizing:border-box}
+.mv-top .t{flex:1;min-width:0;font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* 全局 button 是 width:100%, 这里两个按钮必须收窄, 否则标题被挤成 0 宽 */
+.mv-top button{background:rgba(255,255,255,.12);color:#e8eef5;border:0;border-radius:10px;
+  padding:8px 12px;font-size:14px;width:auto;flex:0 0 auto;margin-top:0}
+.mv-stage{flex:1;min-height:0;position:relative;touch-action:none}
+.mv-stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.mv-tip{text-align:center;color:#93a2b3;font-size:12px;line-height:1.6;padding:10px 16px 18px;
+  box-sizing:border-box;
+  white-space:pre-line;word-break:break-word}
 .lb{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:50;display:none;flex-direction:column}
 .lb.show{display:flex}
 .lb-top{display:flex;align-items:center;justify-content:space-between;padding:12px 14px}
@@ -186,7 +200,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="a-clip" checked> 动画 AnimationClip</label>
   </div>
   <div class="row">
-    <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（OBJ，较慢）</label>
+    <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（GLB，带贴图）</label>
   </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
@@ -243,7 +257,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <label class="chk"><input type="checkbox" id="clip" checked> 动画 AnimationClip</label>
   </div>
   <div class="row">
-    <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（OBJ，较慢）</label>
+    <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（GLB，带贴图）</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -392,6 +406,17 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
 </div>
 
+<!-- 3D 模型查看器: three.js 本地内嵌, 不走网络 -->
+<div class="mv" id="mvMask">
+  <div class="mv-top">
+    <button onclick="mvClose()">关闭</button>
+    <div class="t" id="mvTitle"></div>
+    <button onclick="mvReset()">复位</button>
+  </div>
+  <div class="mv-stage"><canvas id="mvCanvas"></canvas></div>
+  <div class="mv-tip" id="mvTip">单指拖动旋转 · 双指缩放</div>
+</div>
+
 <!-- 图片灯箱 -->
 <div class="lb" id="lightbox">
   <div class="lb-top">
@@ -444,7 +469,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.7';
+var APP_VER = '1.2.0-beta.8';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1116,7 +1141,8 @@ async function loadHistory(){
 // ===================== 素材库 =====================
 const LIB_CATS = [
   {k:'image', label:'图片'}, {k:'sprite', label:'精灵图'},
-  {k:'audio', label:'音频'}, {k:'video', label:'视频'}
+  {k:'audio', label:'音频'}, {k:'video', label:'视频'},
+  {k:'model', label:'模型'}
 ];
 let libProjects = [];
 let libCur = null;
@@ -1202,7 +1228,7 @@ function libBack(){
 function renderLibCats(){
   const c = libCur.counts||{};
   document.getElementById('libCats').innerHTML = LIB_CATS.map(x=>
-    '<button class="'+(libCat===x.k?'on':'')+'" onclick="libSetCat(\''+x.k+'\')">'+x.label+' '+(c[x.k]||0)+'</button>'
+    '<button class="'+(libCat===x.k?'on':'')+'" onclick="libSetCat(\''+x.k+'\')">'+((window.ualTr ? window.ualTr(x.label) : x.label))+' '+(c[x.k]||0)+'</button>'
   ).join('');
 }
 
@@ -1247,6 +1273,20 @@ function renderLibMedia(){
         '<div class="act">'+btn+'</div>'+
       '</div>';
     }).join('');
+  } else if(libCat==='model'){
+    // .glb 能直接转着看(自带贴图), .obj 只能给文件, 别骗人说能预览
+    box.innerHTML = libItems.map((it,i)=>{
+      const ext = it.name.slice(it.name.lastIndexOf('.')).toLowerCase();
+      const can = ['.glb','.gltf'].includes(ext);
+      const btn = can
+        ? '<button class="ghost" onclick="mvOpenMedia('+i+')">'+mvT('查看','View')+'</button>'
+        : '<button class="ghost" disabled>'+mvT('仅文件','File only')+'</button>';
+      return '<div class="lib-row">'+
+        '<div class="ico">🧊</div>'+
+        '<div class="meta"><div class="t">'+esc(it.name)+'</div><div class="s">'+fmtSize(it.size)+(can?' · '+mvT('可 3D 预览','3D preview'):'')+'</div></div>'+
+        '<div class="act">'+btn+'</div>'+
+      '</div>';
+    }).join('');
   } else {
     box.innerHTML = libItems.map((it,i)=>
       '<div class="lib-row">'+
@@ -1279,6 +1319,105 @@ function lbApplyZoom(){
   document.getElementById('lbZoomLvl').textContent=Math.round(lbZoom*100)+'%';
 }
 function lbClose(){ document.getElementById('lightbox').classList.remove('show'); document.getElementById('lbImg').src=''; }
+// ---- 3D 模型查看 (three.js + GLTFLoader, 全本地) ----
+// LANG 由后面的 i18n 块定义(同一全局作用域), 运行时才取, 这里只做兜底
+function mvT(zh, en){
+  // i18n 的 LANG 在它自己的 IIFE 里, 外部取不到; 它会把 <html lang> 改成 en,
+  // 这里就靠这个属性判断, 避免再搞一份状态
+  if(en && String(document.documentElement.lang || '').toLowerCase() === 'en') return en;
+  return zh;
+}
+let mvS=null;
+function mvInit(){
+  if(mvS) return mvS;
+  const cv = document.getElementById('mvCanvas');
+  const renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true, alpha:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdfe9f5, 0x30363d, 1.15));
+  const d1 = new THREE.DirectionalLight(0xffffff, 1.35); d1.position.set(1.2, 1.8, 1.1); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xffffff, 0.55); d2.position.set(-1.4, -0.6, -0.9); scene.add(d2);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+  camera.position.set(2, 1.6, 2.6);
+  const ctrl = new THREE.OrbitControls(camera, cv);
+  ctrl.enableDamping = true; ctrl.dampingFactor = 0.08;
+  ctrl.minDistance = 0.02; ctrl.maxDistance = 5000;
+  mvS = {renderer, scene, camera, ctrl, root:null, raf:0, home:null};
+  const loop = () => {
+    mvS.raf = requestAnimationFrame(loop);
+    mvS.ctrl.update();
+    mvS.renderer.render(mvS.scene, mvS.camera);
+  };
+  loop();
+  return mvS;
+}
+function mvSized(){
+  const cv = document.getElementById('mvCanvas');
+  const w = cv.clientWidth || 1, h = cv.clientHeight || 1;
+  mvS.renderer.setSize(w, h, false);
+  mvS.camera.aspect = w/h; mvS.camera.updateProjectionMatrix();
+}
+function mvOpen(path, name){
+  if(!window.THREE || !THREE.GLTFLoader){ alert(mvT('3D 组件未加载','3D runtime not loaded')); return; }
+  document.getElementById('mvMask').classList.add('show');
+  document.getElementById('mvTitle').textContent = name || '';
+  document.getElementById('mvTip').textContent = mvT('加载中…','Loading…');
+  mvInit(); mvSized();
+  fetch(mediaUrl(path)).then(r=>r.arrayBuffer()).then(buf=>{
+    if(mvS.root){ mvS.scene.remove(mvS.root); mvS.root.traverse(o=>{
+      if(o.geometry) o.geometry.dispose();
+      if(o.material){ (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
+        if(m.texture) m.texture.dispose(); if(m.map) m.map.dispose(); m.dispose();}); }
+    }); mvS.root = null; }
+    new THREE.GLTFLoader().parse(buf, '', g=>{
+      const root = g.scene; mvS.root = root;
+      mvS.scene.add(root);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const ctr = box.getCenter(new THREE.Vector3());
+      root.position.sub(ctr);
+      let vtx = 0, tri = 0, meshes = 0, textured = 0;
+      root.traverse(o=>{
+        if(!o.isMesh) return;
+        meshes++;
+        const g2 = o.geometry;
+        if(g2.attributes && g2.attributes.position) vtx += g2.attributes.position.count;
+        tri += g2.index ? g2.index.count/3 : (g2.attributes.position ? g2.attributes.position.count/3 : 0);
+        if(o.material && (o.material.map || (Array.isArray(o.material) && o.material.some(m=>m.map)))) textured++;
+      });
+      const r = Math.max(size.length()*0.5, 0.0001);
+      mvS.camera.near = r/200; mvS.camera.far = r*200; mvS.camera.updateProjectionMatrix();
+      const dist = r/Math.tan(Math.PI*45/360)*1.15;
+      mvS.ctrl.target.set(0,0,0);
+      mvS.camera.position.set(dist*0.62, dist*0.46, dist*0.72);
+      mvS.ctrl.minDistance = r*0.15; mvS.ctrl.maxDistance = r*12;
+      mvS.ctrl.update();
+      mvS.home = {p:mvS.camera.position.clone(), t:new THREE.Vector3(0,0,0)};
+      const box2 = new THREE.Vector3();
+      box.getSize(box2);
+      document.getElementById('mvTip').textContent =
+        Math.round(tri)+mvT(' 面',' tris')+' · '+vtx+mvT(' 顶点',' verts')+' · '+
+        meshes+mvT(' 个网格', meshes === 1 ? ' mesh' : ' meshes')+' · '+
+        (textured ? mvT('贴图 有','textured') : mvT('贴图 无','no texture'))+
+        '\n'+mvT('尺寸 ','size ')+box2.x.toFixed(2)+'×'+box2.y.toFixed(2)+'×'+box2.z.toFixed(2);
+    }, err=>{
+      document.getElementById('mvTip').textContent = mvT('解析失败: ','Parse failed: ')+(err&&err.message?err.message:err);
+    });
+  }).catch(e=>{
+    document.getElementById('mvTip').textContent = mvT('读取失败: ','Read failed: ')+e;
+  });
+}
+function mvOpenMedia(i){ const it = libItems[i]; if(!it) return; mvOpen(it.path, it.name); }
+function mvReset(){
+  if(!mvS || !mvS.home) return;
+  mvS.camera.position.copy(mvS.home.p); mvS.ctrl.target.copy(mvS.home.t); mvS.ctrl.update();
+}
+function mvClose(){
+  document.getElementById('mvMask').classList.remove('show');
+  if(mvS && mvS.root){ mvS.scene.remove(mvS.root); mvS.root=null; }
+}
+window.addEventListener('resize', ()=>{ if(mvS && document.getElementById('mvMask').classList.contains('show')) mvSized(); });
+
 function lbShare(){
   const it=lbList[lbIdx]; if(!it) return;
   if(window.AppBridge && AppBridge.shareFile) AppBridge.shareFile(it.path);
@@ -2034,7 +2173,7 @@ setInterval(async ()=>{
  "· 待转译": "· pending",
  "·音频": "· audio",
  "文本 TextAsset / 字体 Font": "TextAsset / Font",
- "模型 Mesh（OBJ，较慢）": "Mesh → OBJ (slower)",
+ "模型 Mesh（GLB，带贴图）": "Mesh → GLB (textured)",
  "文本 TextAsset": "TextAsset",
  "字体 Font": "Font",
  "组件 MonoBehaviour": "MonoBehaviour",
@@ -2057,6 +2196,12 @@ setInterval(async ()=>{
  "图片": "Images",
  "音频": "Audio",
  "视频": "Video",
+ "模型": "Models",
+ "查看": "View",
+ "复位": "Reset",
+ "仅文件": "File only",
+ "可 3D 预览": "3D preview",
+ "单指拖动旋转 · 双指缩放": "Drag to rotate · pinch to zoom",
  "请求失败:": "Request failed:",
  "出错:": "Error:",
  "正在删除…": "Deleting…",
@@ -2213,5 +2358,8 @@ setInterval(async ()=>{
 })();
 </script>
 
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/OrbitControls.js"></script>
 </body>
 </html>

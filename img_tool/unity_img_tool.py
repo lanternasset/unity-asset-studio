@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.7"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.8"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -86,7 +86,10 @@ SAFE_ROOT = ROOT_OUT.rstrip("/") + "/"
 LIB_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 LIB_AUD_EXT = (".ogg", ".wav", ".mp3", ".m4a", ".aac", ".flac", ".opus", ".fsb", ".bin")
 LIB_VID_EXT = (".mp4", ".webm", ".m4v", ".mov")
+LIB_MODEL_EXT = (".glb", ".gltf", ".obj", ".fbx")
 LIB_MIME = {
+    ".glb": "model/gltf-binary",
+    ".gltf": "model/gltf+json",
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
     ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg",
@@ -284,11 +287,15 @@ def _lib_classify(rel_dir, fname):
         return "audio"
     if "视频" in rel_dir or "video" in low_dir:
         return "video"
+    if "模型" in rel_dir or "model" in low_dir:
+        return "model"
     ext = os.path.splitext(fname)[1].lower()
     if ext in LIB_AUD_EXT:
         return "audio"
     if ext in LIB_VID_EXT:
         return "video"
+    if ext in LIB_MODEL_EXT:
+        return "model"
     if ext in LIB_IMG_EXT:
         return "image"
     return None
@@ -4969,7 +4976,7 @@ def _write_report(src, out, t0, label="Unity"):
     checked = 0
     for rel, sz in files:
         ext = os.path.splitext(rel)[1].lower()
-        if ext not in (".png", ".wav", ".obj", ".json", ".otf", ".ttf"):
+        if ext not in (".png", ".wav", ".obj", ".glb", ".json", ".otf", ".ttf"):
             continue
         checked += 1
         if checked > 20000:
@@ -4991,6 +4998,20 @@ def _write_report(src, out, t0, label="Unity"):
                 if sz <= 262144:
                     with open(fp, "r", encoding="utf-8") as f:
                         json.load(f)
+            elif ext == ".glb":
+                # GLB: magic 'glTF' + 版本 2 + 头部声明长度要和实际一致,
+                # 半截写入的 GLB 在 three/Blender 里只会给一句含糊的解析失败
+                if sz <= 12:
+                    ok = False
+                else:
+                    ok = head[:4] == b"glTF"
+                    if ok:
+                        import struct as _st
+                        try:
+                            _m, _v, _len = _st.unpack("<III", head[:12])
+                            ok = (_v == 2) and (_len == sz)
+                        except BaseException:
+                            ok = False
             elif ext == ".obj":
                 if sz <= 262144:
                     with open(fp, "r", encoding="utf-8", errors="replace") as f:
@@ -5127,6 +5148,18 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 _flush_at[1] = now
                 _log("进度 %d/%d …" % (done, total_))
 
+        # 模型要带贴图: 先建三张表(网格->贴图、已导出PNG索引、path_id->对象)。
+        # 必须放在 objs 就绪之后 —— 之前插在 dirs 段会拿到未定义的 objs。
+        _mesh_tex, _tex_idx, _by_pid = {}, {}, {}
+        if do_mesh and total:
+            with LOCK:
+                STATE["phase"] = "mesh_map"
+            _log("建立材质/贴图关联(模型带贴图必要的一步)…")
+            _by_pid = {getattr(o, "path_id", 0): o for o in objs}
+            _mesh_tex = _mesh_tex_map(objs)
+            _tex_idx = _tex_png_index(os.path.join(out, "贴图")) if "Texture2D" in dirs else {}
+            _log("关联到 %d 个网格的贴图" % len(_mesh_tex))
+
         T_STAT = {"read": 0.0, "decode": 0.0, "save": 0.0}
         # PNG 编码 + 写盘放到线程池: Pillow 在 C 层会释放 GIL, 4 线程能实打实省时间
         _SAVE_JOBS = int(os.environ.get("SAVE_JOBS") or _speed_save_jobs or 4)
@@ -5194,14 +5227,30 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             STATE["skip"] += 1
                     else:
                         nm = _safe_name(getattr(data, "m_Name", "") or "mesh")
-                        dst = os.path.join(dirs[t], "%s_%s.obj" % (nm, o.path_id))
+                        # 优先 GLB: 带贴图、体积小、手机上能直接转着看。
+                        # 转不出来(几何异常)就退回 OBJ, 至少几何还在。
+                        glb = None
+                        if txt:
+                            try:
+                                tpid = _mesh_tex.get(o.path_id) or 0
+                                png = _tex_png_bytes(tpid, _tex_idx, _by_pid) if tpid else None
+                                glb = _mesh_glb(txt, nm, png)
+                            except BaseException as e:
+                                _log("GLB 转换失败 %s: %r" % (nm, e))
+                                glb = None
+                        if glb:
+                            dst = os.path.join(dirs[t], "%s_%s.glb" % (nm, o.path_id))
+                            payload, mode = glb, "wb"
+                        else:
+                            dst = os.path.join(dirs[t], "%s_%s.obj" % (nm, o.path_id))
+                            payload, mode = txt.encode("utf-8"), "wb"
                         try:
                             if os.path.exists(dst) and os.path.getsize(dst) > 0:
                                 with LOCK:
                                     STATE["skip"] += 1
                             else:
-                                with open(dst, "w", encoding="utf-8", newline="\r\n") as f:
-                                    f.write(txt)
+                                with open(dst, mode) as f:
+                                    f.write(payload)
                                 with LOCK:
                                     STATE["ok"] += 1
                         except BaseException as e:
@@ -6382,10 +6431,311 @@ def _love_worker(apks, out, do_tex, do_audio, do_generic):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _mesh_tex_map(objs):
+    """mesh path_id -> 贴图 path_id。
+    路径: MeshRenderer/SkinnedMeshRenderer.m_Mesh -> m_Materials[].m_SavedProperties.m_TexEnvs
+    任何一环拿不到就跳过, 不猜贴图。"""
+    mat_tex = {}
+    renders = []
+    for o in objs:
+        tn = getattr(getattr(o, "type", None), "name", "")
+        try:
+            if tn == "Material":
+                m = o.read()
+                te = getattr(getattr(m, "m_SavedProperties", None), "m_TexEnvs", None)
+                try:
+                    entries = list(te)
+                except BaseException:
+                    entries = []
+                cand = []
+                for e in entries:
+                    try:
+                        k, v = e[0], e[1]
+                    except BaseException:
+                        continue
+                    pid = getattr(getattr(v, "m_Texture", None), "path_id", 0) or 0
+                    if pid:
+                        cand.append((str(k), pid))
+                for pref in ("_MainTex", "_BaseMap", "_BaseColorMap", "_Albedo"):
+                    hit = [pid for k, pid in cand if k == pref]
+                    if hit:
+                        mat_tex[o.path_id] = hit[0]
+                        break
+                if o.path_id not in mat_tex and cand:
+                    mat_tex[o.path_id] = cand[0][1]
+            elif tn in ("MeshRenderer", "SkinnedMeshRenderer"):
+                renders.append(o)
+        except BaseException:
+            continue
+    out = {}
+    for o in renders:
+        try:
+            r = o.read()
+            mp = getattr(getattr(r, "m_Mesh", None), "path_id", 0) or 0
+            if not mp:
+                continue
+            for mo in (getattr(r, "m_Materials", None) or []):
+                pid = getattr(mo, "path_id", 0) or 0
+                if pid and pid in mat_tex:
+                    out[mp] = mat_tex[pid]
+                    break
+        except BaseException:
+            continue
+    return out
+
+
+def _tex_png_index(tex_dir):
+    """贴图目录里 <名字>_<path_id>.png 的索引, 免得到处 os.listdir。"""
+    idx = {}
+    try:
+        for n in os.listdir(tex_dir):
+            if not n.lower().endswith(".png"):
+                continue
+            stem = n[:-4]
+            k = stem.rfind("_")
+            if k > 0:
+                try:
+                    idx[int(stem[k + 1:])] = os.path.join(tex_dir, n)
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return idx
+
+
+def _tex_png_bytes(pid, png_index, by_pid):
+    """先把已导出的 PNG 拿来用(零解码), 没有才现场解一次。"""
+    p = png_index.get(pid)
+    if p:
+        try:
+            with open(p, "rb") as f:
+                return f.read()
+        except OSError:
+            pass
+    o = by_pid.get(pid)
+    if o is None:
+        return None
+    try:
+        buf = io.BytesIO()
+        o.read().image.save(buf, "PNG")
+        return buf.getvalue()
+    except BaseException:
+        return None
+
+
+# ===================== Mesh -> GLB(带贴图, 手机可直接看) =====================
+# 不再只吐 .obj: OBJ 没有材质、贴图要另配 mtl, 手机上根本没法看。
+# 走 UnityPy 自带的 OBJ 文本做中转(它负责解 m_CompressedMesh), 再自己封 GLB:
+# 二进制、带贴图、Blender/three.js 都能直接吃。
+_GLB_MAGIC = 0x46546C67
+_JSON_CHUNK = 0x4E4F534A
+_BIN_CHUNK = 0x004E4942
+
+
+def _pad4(b, fill=b"\x00"):
+    # glTF 规范: JSON chunk 用空格补齐, BIN chunk 用 0 补齐。
+    # 用 0 补 JSON, three.js 的 GLTFLoader 会直接 JSON.parse 报错(实测 r140)。
+    return b + fill * ((4 - len(b) % 4) % 4)
+
+
+def _glb_pack(gjson, bin_blob):
+    """把 glTF JSON 和二进制块封成 GLB 2.0 容器。"""
+    js = _pad4(json.dumps(gjson, separators=(",", ":")).encode("utf-8"), b" ")
+    bs = _pad4(bin_blob)
+    total = 12 + 8 + len(js) + (8 + len(bs) if bs else 0)
+    out = struct.pack("<III", _GLB_MAGIC, 2, total)
+    out += struct.pack("<II", len(js), _JSON_CHUNK) + js
+    if bs:
+        out += struct.pack("<II", len(bs), _BIN_CHUNK) + bs
+    return out
+
+
+def _obj_faces(txt):
+    """解析 UnityPy 导出的 OBJ: 顶点/UV/法线/面, 展开成每顶点独立的索引。"""
+    pos, uvs, nrm, faces = [], [], [], []
+    for line in txt.splitlines():
+        if line.startswith("v "):
+            p = line.split()
+            pos.append((float(p[1]), float(p[2]), float(p[3])))
+        elif line.startswith("vt "):
+            p = line.split()
+            uvs.append((float(p[1]), float(p[2]) if len(p) > 2 else 0.0))
+        elif line.startswith("vn "):
+            p = line.split()
+            nrm.append((float(p[1]), float(p[2]), float(p[3])))
+        elif line.startswith("f "):
+            corners = []
+            for tok in line.split()[1:]:
+                parts = tok.split("/")
+                try:
+                    vi = int(parts[0])
+                except (ValueError, IndexError):
+                    continue
+                ti = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+                ni = int(parts[2]) if len(parts) > 2 and parts[2] else 0
+                if vi < 0:
+                    vi = len(pos) + vi
+                else:
+                    vi -= 1
+                if ti < 0:
+                    ti = len(uvs) + ti
+                elif ti > 0:
+                    ti -= 1
+                if ni < 0:
+                    ni = len(nrm) + ni
+                elif ni > 0:
+                    ni -= 1
+                corners.append((vi, ti, ni))
+            if len(corners) >= 3:
+                faces.append(corners)
+    return pos, uvs, nrm, faces
+
+
+def _mesh_glb(obj_text, name, tex_png=None):
+    """OBJ 文本 + 可选贴图 -> GLB bytes。贴图为 None 时只出几何。"""
+    pos, uvs, nrm, faces = _obj_faces(obj_text)
+    if not pos or not faces:
+        return None
+    # 展开: 同一个 (v,vt,vn) 组合共用一个顶点, 这样法线/UV 接缝处才会分开
+    vmap = {}
+    vlist, tlist, nlist, idx = [], [], [], []
+    has_uv = bool(uvs)
+    has_nm = bool(nrm)
+    for corners in faces:
+        for (vi, ti, ni) in corners:
+            key = (vi, ti if has_uv else -1, ni if has_nm else -1)
+            j = vmap.get(key)
+            if j is None:
+                j = len(vlist)
+                vmap[key] = j
+                vlist.append(pos[vi] if 0 <= vi < len(pos) else (0.0, 0.0, 0.0))
+                if has_uv:
+                    uv = uvs[ti] if 0 <= ti < len(uvs) else (0.0, 0.0)
+                    tlist.append((uv[0], 1.0 - uv[1]))   # glTF 的 V 轴朝下
+                if has_nm:
+                    nlist.append(nrm[ni] if 0 <= ni < len(nrm) else (0.0, 0.0, 1.0))
+            idx.append(j)
+    # 扇形三角化
+    # 注意: 这里必须用 idx[] 里的"展开后顶点下标", 不能用 corner 的位置序号。
+    # 顶点被复用时 len(idx) > len(vlist), 拿序号当索引会直接越界(真实网格必踩)。
+    tri = []
+    k = 0
+    for corners in faces:
+        n = len(corners)
+        for t in range(1, n - 1):
+            tri.extend((idx[k], idx[k + t], idx[k + t + 1]))
+        k += n
+    if not tri:
+        return None
+
+    # Unity 的 OBJ 导出只给 v/vt, 基本不带 vn。缺法线时 three 里会呈现成一片死平,
+    # 所以这里按面法线累加出平滑法线补上。
+    if not (has_nm and nlist):
+        acc = [[0.0, 0.0, 0.0] for _ in vlist]
+        for i in range(0, len(tri) - 2, 3):
+            a, b, c = tri[i], tri[i + 1], tri[i + 2]
+            pa, pb, pc = vlist[a], vlist[b], vlist[c]
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx = uy * vz - uz * vy
+            ny = uz * vx - ux * vz
+            nz = ux * vy - uy * vx
+            for j in (a, b, c):
+                acc[j][0] += nx
+                acc[j][1] += ny
+                acc[j][2] += nz
+        nlist = []
+        for q in acc:
+            ln = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) or 1.0
+            nlist.append((q[0] / ln, q[1] / ln, q[2] / ln))
+        has_nm = True
+
+    import array as _array
+    bins = []
+    views = []
+
+    def _buf(arr, target=None):
+        raw = _pad4(arr.tobytes())
+        off = sum(len(b) for b in bins)
+        bins.append(raw)
+        v = {"buffer": 0, "byteOffset": off, "byteLength": len(raw) - (len(raw) - len(arr.tobytes()))}
+        if target:
+            v["target"] = target
+        views.append(v)
+        return len(views) - 1
+
+    pa = _array.array("f", [c for p in vlist for c in p])
+    pos_acc = {"bufferView": _buf(pa, 34962), "componentType": 5126,
+               "count": len(vlist), "type": "VEC3",
+               "min": [min(p[i] for p in vlist) for i in range(3)],
+               "max": [max(p[i] for p in vlist) for i in range(3)]}
+    attrs = {"POSITION": 0}
+    accessors = [pos_acc]
+    if has_uv and tlist:
+        ta = _array.array("f", [c for p in tlist for c in p])
+        accessors.append({"bufferView": _buf(ta, 34962), "componentType": 5126,
+                          "count": len(tlist), "type": "VEC2"})
+        attrs["TEXCOORD_0"] = len(accessors) - 1
+    if has_nm and nlist:
+        na = _array.array("f", [c for p in nlist for c in p])
+        accessors.append({"bufferView": _buf(na, 34962), "componentType": 5126,
+                          "count": len(nlist), "type": "VEC3"})
+        attrs["NORMAL"] = len(accessors) - 1
+    ia = _array.array("I", tri)
+    accessors.append({"bufferView": _buf(ia, 34963), "componentType": 5125,
+                      "count": len(tri), "type": "SCALAR"})
+    idx_acc = len(accessors) - 1
+
+    prim = {"attributes": attrs, "indices": idx_acc, "mode": 4}
+    gjson = {
+        "asset": {"version": "2.0", "generator": "Unity Asset Studio"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"name": name, "primitives": [prim]}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": 0}],
+    }
+    if tex_png:
+        # 贴图挂在 baseColorTexture, 双面渲染: 从游戏里扒出来的网格朝向未必一致
+        img_off = sum(len(b) for b in bins)
+        bins.append(_pad4(tex_png))
+        views.append({"buffer": 0, "byteOffset": img_off, "byteLength": len(tex_png)})
+        gjson["images"] = [{"bufferView": len(views) - 1, "mimeType": "image/png"}]
+        gjson["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+        gjson["textures"] = [{"sampler": 0, "source": 0}]
+        gjson["materials"] = [{
+            "name": name + "_mat",
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0},
+                                     "metallicFactor": 0.0, "roughnessFactor": 0.85},
+            "doubleSided": True,
+        }]
+        prim["material"] = 0
+    else:
+        gjson["materials"] = [{"name": name + "_mat", "doubleSided": True}]
+        prim["material"] = 0
+    blob = b"".join(bins)
+    gjson["buffers"][0]["byteLength"] = len(blob)
+    return _glb_pack(gjson, blob)
+
+
 # ===================== 组件 / 材质 / 着色器 / 动画 =====================
 # 这四类以前直接进不了 dirs, 等于不存在。策略: 包里有类型树(typetree)就读成 JSON,
 # 读不出就老实落原始字节并明确标注, 不编一个看不懂的结构假装成功。
 _MORE_TYPES = ("MonoBehaviour", "Material", "Shader", "AnimationClip")
+
+
+def _as_bytes(v):
+    """typetree 里的 m_Script 正常是 bytes, 但不同 Unity 版本/打包器给 str 也有过。
+    bytes(str) 在 py3 直接 TypeError, 所以统一在这里兜一层。"""
+    if isinstance(v, bytes):
+        return v
+    if isinstance(v, bytearray):
+        return bytes(v)
+    if isinstance(v, str):
+        return v.encode("utf-8", "replace")
+    return b""
 _MORE_LIMIT = 300          # JSON 里单个数组最多留 3 项 + 长度, 免得曲线/顶点把文件撑爆
 _MORE_WARNED = [False]     # "无类型树" 只提示一次, 否则几千条刷屏
 
@@ -6448,12 +6798,12 @@ def _export_more(o, t, d):
         raw = b""
         nm = ""
         if tree is not None:
-            raw = bytes(tree.get("m_Script") or b"")
+            raw = _as_bytes(tree.get("m_Script"))
             nm = str(tree.get("m_Name") or "")
         if not raw:
             try:
                 sh = o.read()
-                raw = bytes(getattr(sh, "m_Script", b"") or b"")
+                raw = _as_bytes(getattr(sh, "m_Script", b""))
                 nm = nm or str(getattr(sh, "m_Name", "") or "")
             except BaseException:
                 raw = b""
@@ -6711,7 +7061,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/projects":
             projects = []
             for p in _load_projects():
-                counts = {"image": 0, "sprite": 0, "audio": 0, "video": 0}
+                counts = {"image": 0, "sprite": 0, "audio": 0, "video": 0, "model": 0}
                 try:
                     for it in _scan_project_files(p.get("path", "")):
                         counts[it["cat"]] += 1
