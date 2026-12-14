@@ -64,6 +64,14 @@
       .replace(/^\[SKIP\] 启动耗时/, '[SKIP] startup time')
       .replace(/^\[PASS\] vgmstream CLI/, '[PASS] vgmstream CLI')
       .replace(/^\[PASS\] vgmstream 解码/, '[PASS] vgmstream decode')
+      .replace(/^\[PASS\] 贴图关联/, '[PASS] texture linking')
+      .replace(/^\[FAIL\] 贴图关联/, '[FAIL] texture linking')
+      .replace(/^\[PASS\] 产物体检/, '[PASS] artifact check')
+      .replace(/^\[FAIL\] 产物体检/, '[FAIL] artifact check')
+      .replace(/^\[PASS\] 贴图限流/, '[PASS] texture downscale')
+      .replace(/^\[FAIL\] 贴图限流/, '[FAIL] texture downscale')
+      .replace(/^\[PASS\] 日志折叠/, '[PASS] log folding')
+      .replace(/^\[FAIL\] 日志折叠/, '[FAIL] log folding')
       .replace(/^\[INFO\] 报告已导出/, '[INFO] report exported');
   }
   function colorOf(line) {

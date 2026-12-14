@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.13"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.14"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4995,6 +4995,137 @@ def _apply_speed(prof):
     return max(1, sj)
 
 
+_GLB_CT_SIZE = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+_GLB_NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4,
+              "MAT2": 4, "MAT3": 9, "MAT4": 16}
+
+
+def _check_glb(blob, sz):
+    """GLB 深检: 只验 magic 会把"能打开但渲染失败"放过。
+    这里查 JSON chunk 能不能 parse、每个 accessor 有没有越界、贴图 mime 预览器认不认。"""
+    if sz <= 12:
+        return False, "GLB 太短"
+    if blob[:4] != b"glTF":
+        return False, "magic 不是 glTF"
+    try:
+        _m, ver, ln = struct.unpack("<III", blob[:12])
+    except BaseException:
+        return False, "GLB 头读不出"
+    if ver != 2:
+        return False, "GLB 版本 %d 不是 2" % ver
+    if ln != sz:
+        return False, "头部声明 %d 字节, 实际 %d" % (ln, sz)
+    if len(blob) < 20:
+        return False, "缺 JSON chunk"
+    jl, jt = struct.unpack("<II", blob[12:20])
+    if jt != _JSON_CHUNK:
+        return False, "第一个 chunk 不是 JSON"
+    try:
+        gj = json.loads(blob[20:20 + jl].rstrip(b" \x00") or b"{}")
+    except BaseException as e:
+        return False, "JSON chunk 解析失败: %r" % (e,)
+    views = gj.get("bufferViews") or []
+    for i, a in enumerate(gj.get("accessors") or []):
+        bv = a.get("bufferView")
+        if bv is None:
+            continue
+        if not (0 <= bv < len(views)):
+            return False, "accessor %d 指向不存在的 bufferView %r" % (i, bv)
+        cs = _GLB_CT_SIZE.get(a.get("componentType"), 0)
+        nc = _GLB_NCOMP.get(a.get("type"), 0)
+        if not cs or not nc:
+            return False, "accessor %d 的 componentType/type 不认识" % i
+        need = int(a.get("count", 0)) * cs * nc
+        avail = int(views[bv].get("byteLength", 0)) - int(a.get("byteOffset", 0))
+        if need > avail:
+            return False, "accessor %d 越界: 要 %d 字节, bufferView 只剩 %d" % (i, need, avail)
+    imgs = gj.get("images") or []
+    for i, t in enumerate(gj.get("textures") or []):
+        src = t.get("source")
+        if src is not None and not (0 <= src < len(imgs)):
+            return False, "texture %d 的 source %r 越界" % (i, src)
+    for i, im in enumerate(imgs):
+        mt = im.get("mimeType")
+        if mt not in ("image/png", "image/jpeg"):
+            return False, "image %d 的 mimeType=%r, 预览器不支持" % (i, mt)
+    return True, ""
+
+
+def _check_product(fp, ext, sz):
+    """一个产物文件的体检。返回 (ok, why)。只读必要的字节, 大文件不全读。"""
+    if sz == 0:
+        return False, "空文件"
+    if ext == ".png":
+        with open(fp, "rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False, "PNG 头不对"
+            if sz > 32:
+                f.seek(max(0, sz - 8))
+                if f.read(8) != b"IEND\xaeB`\x82":
+                    return False, "PNG 没有 IEND(写了一半)"
+        return True, ""
+    if ext == ".wav":
+        with open(fp, "rb") as f:
+            head = f.read(12)
+            if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+                return False, "不是 RIFF/WAVE"
+            if sz < 44:
+                return False, "WAV 只有 %d 字节" % sz
+            seen = set()
+            f.seek(12)
+            while True:
+                pos = f.tell()
+                hdr = f.read(8)
+                if len(hdr) < 8:
+                    break
+                cid = hdr[:4]
+                clen = struct.unpack("<I", hdr[4:8])[0]
+                if cid in (b"fmt ", b"data"):
+                    seen.add(cid)
+                if clen < 0 or pos + 8 + clen > sz:
+                    break
+                f.seek(pos + 8 + clen + (clen & 1))
+            if b"fmt " not in seen:
+                return False, "WAV 缺 fmt 块"
+            if b"data" not in seen:
+                return False, "WAV 缺 data 块"
+        return True, ""
+    if ext in (".otf", ".ttf"):
+        with open(fp, "rb") as f:
+            head = f.read(4)
+        if head not in (b"OTTO", b"\x00\x01\x00\x00", b"true", b"ttcf"):
+            return False, "字体头不对"
+        return True, ""
+    if ext == ".json":
+        if sz <= 262144:
+            with open(fp, "r", encoding="utf-8") as f:
+                json.load(f)
+        return True, ""
+    if ext == ".glb":
+        if sz > 64 * 1024 * 1024:
+            with open(fp, "rb") as f:
+                head = f.read(12)
+            if head[:4] != b"glTF":
+                return False, "magic 不是 glTF"
+            try:
+                _m, ver, ln = struct.unpack("<III", head)
+            except BaseException:
+                return False, "GLB 头读不出"
+            if ver != 2 or ln != sz:
+                return False, "GLB 版本/长度不对"
+            return True, ""
+        with open(fp, "rb") as f:
+            return _check_glb(f.read(), sz)
+    if ext == ".obj":
+        if sz <= 262144:
+            with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                blob = f.read()
+            if not (("\nv " in blob) or blob.startswith("v ") or ("f " in blob)):
+                return False, "OBJ 没有顶点/面"
+        return True, ""
+    return True, ""
+
+
 def _write_report(src, out, t0, label="Unity"):
     """跑完把"到底出了什么"写成两份东西:
     report.json   机器可读: 各目录文件数/字节、计数、耗时、失败日志摘录
@@ -5020,8 +5151,9 @@ def _write_report(src, out, t0, label="Unity"):
         rec = by_dir.setdefault(top, [0, 0])
         rec[0] += 1
         rec[1] += sz
-    # 顺带体检: 产物头部对不对。0 字节、假 PNG、坏 WAV 这类静默损坏
-    # 从文件大小看不出来, 得看头几个字节。
+    # 顺带体检: 产物结构对不对。0 字节、假 PNG、半截 GLB 这类静默损坏从文件大小
+    # 看不出来; 只验 magic 也不够 —— "能打开但渲染失败"的 GLB 全是结构问题,
+    # 所以 GLB 走 _check_glb(JSON 可 parse / accessor 不越界 / 贴图 mime 认得)。
     bad = []
     checked = 0
     for rel, sz in files:
@@ -5033,45 +5165,12 @@ def _write_report(src, out, t0, label="Unity"):
             break
         fp = os.path.join(out, rel)
         try:
-            with open(fp, "rb") as f:
-                head = f.read(16)
-            ok = True
-            if sz == 0:
-                ok = False
-            elif ext == ".png":
-                ok = head[:8] == b"\x89PNG\r\n\x1a\n"
-            elif ext == ".wav":
-                ok = head[:4] == b"RIFF"
-            elif ext in (".otf", ".ttf"):
-                ok = head[:4] in (b"OTTO", b"\x00\x01\x00\x00", b"true", b"ttcf")
-            elif ext == ".json":
-                if sz <= 262144:
-                    with open(fp, "r", encoding="utf-8") as f:
-                        json.load(f)
-            elif ext == ".glb":
-                # GLB: magic 'glTF' + 版本 2 + 头部声明长度要和实际一致,
-                # 半截写入的 GLB 在 three/Blender 里只会给一句含糊的解析失败
-                if sz <= 12:
-                    ok = False
-                else:
-                    ok = head[:4] == b"glTF"
-                    if ok:
-                        import struct as _st
-                        try:
-                            _m, _v, _len = _st.unpack("<III", head[:12])
-                            ok = (_v == 2) and (_len == sz)
-                        except BaseException:
-                            ok = False
-            elif ext == ".obj":
-                if sz <= 262144:
-                    with open(fp, "r", encoding="utf-8", errors="replace") as f:
-                        blob = f.read()
-                    ok = ("\nv " in blob) or blob.startswith("v ") or ("f " in blob)
+            ok, why = _check_product(fp, ext, sz)
             if not ok and len(bad) < 200:
-                bad.append({"rel": rel, "bytes": sz, "why": "空文件或头部不对"})
-        except BaseException:
+                bad.append({"rel": rel, "bytes": sz, "why": why})
+        except BaseException as e:
             if len(bad) < 200:
-                bad.append({"rel": rel, "bytes": sz, "why": "无法读取/解析"})
+                bad.append({"rel": rel, "bytes": sz, "why": "无法读取/解析: %r" % (e,)})
     fails = []
     with LOCK:
         for line in STATE.get("logs") or []:
@@ -5202,6 +5301,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         # 必须放在 objs 就绪之后 —— 之前插在 dirs 段会拿到未定义的 objs。
         _mesh_info_map, _tex_idx, _by_pid, _tex_name_idx = {}, {}, {}, {}
         _mesh_groups, _tex_miss, _by_name_hit = {}, [], [0]
+        more_noskip_reset()
         if do_mesh and total:
             with LOCK:
                 STATE["phase"] = "mesh_map"
@@ -5210,7 +5310,10 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             _mesh_info_map = _mesh_info(objs)
             _tex_idx = _tex_png_index(os.path.join(out, "贴图")) if "Texture2D" in dirs else {}
             for _tpid, _tp in _tex_idx.items():
-                _tn = _norm_name(str(_tp).rsplit("_", 1)[0])
+                _raw = str(_tp).rsplit("_", 1)[0]
+                if not _is_color_tex(_raw):
+                    continue
+                _tn = _tex_key(_raw)
                 if _tn:
                     _tex_name_idx.setdefault(_tn, _tpid)
             # 没勾"贴图"时 _tex_idx 是空的, 但对象还在内存里, 按名字兜底要能现场解码
@@ -5218,14 +5321,26 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 if getattr(getattr(_o, "type", None), "name", "") != "Texture2D":
                     continue
                 try:
-                    _tn2 = _norm_name(_o.peek_name())
+                    _raw2 = _o.peek_name()
+                    if not _is_color_tex(_raw2):
+                        continue
+                    _tn2 = _tex_key(_raw2)
                 except BaseException:
                     continue
                 if _tn2:
                     _tex_name_idx.setdefault(_tn2, _o.path_id)
             _hit = sum(1 for v in _mesh_info_map.values() if v.get("tex"))
+            _nomat = sum(1 for v in _mesh_info_map.values()
+                         if not v.get("tex") and not v.get("has_mat"))
+            _slotempty = sum(1 for v in _mesh_info_map.values()
+                             if not v.get("tex") and v.get("has_mat"))
             _log("网格 %d 个 · 直接关联到贴图 %d 个 · PNG 索引 %d 张"
                  % (len(_mesh_info_map), _hit, len(_tex_idx)))
+            if _nomat or _slotempty:
+                # 分类之后再谈修哪个: 没材质 = Renderer.m_Materials 空(装配在别的文件);
+                # 有材质但没贴图 = 材质在, 贴图 PPtr 指到当前文件之外或槽位是空的。
+                _log("材质链没打通 %d 个: 无材质 %d(装配在别处) · 有材质但贴图槽空/跨文件 %d"
+                     % (_nomat + _slotempty, _nomat, _slotempty))
             if do_merge:
                 _log("合并模式: 同一个根节点下的分件会合成一个 GLB")
 
@@ -5298,27 +5413,31 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                         nm = _safe_name(getattr(data, "m_Name", "") or "mesh")
                         _mi = _mesh_info_map.get(o.path_id) or {}
                         tpid = _mi.get("tex") or 0
-                        png = None
+                        png, png_mime = None, ""
                         if tpid:
-                            png = _tex_png_bytes(tpid, _tex_idx, _by_pid)
+                            png, png_mime = _tex_png_bytes(tpid, _tex_idx, _by_pid)
                         if not png:
-                            # 材质链断了(跨文件 PPtr / 父子装配), 才敢按名字猜
-                            tpid = _tex_by_name(nm, _tex_name_idx)
+                            # 材质链断了(跨文件 PPtr / 父子装配), 才敢按名字猜。
+                            # 候选里材质名排在网格名前面 —— M_AC_Belt 和 T_AC_Belt_D
+                            # 共享的段, 比 AC_Belt(Clone) 这种被 Unity 改过名的靠得住。
+                            tpid = _tex_by_name([_mi.get("mat") or "", nm], _tex_name_idx)
                             if tpid:
-                                png = _tex_png_bytes(tpid, _tex_idx, _by_pid)
-                                _by_name_hit[0] += 1
+                                png, png_mime = _tex_png_bytes(tpid, _tex_idx, _by_pid)
+                                if png:
+                                    _by_name_hit[0] += 1
                         if not png:
                             _tex_miss.append(nm)
+                            png_mime = ""
                         if do_merge:
                             # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
                             _mesh_groups.setdefault(_mi.get("root") or "scene", []).append(
-                                (txt, png, _mi.get("m4"), nm))
+                                (txt, (png, png_mime) if png else None, _mi.get("m4"), nm))
                             with LOCK:
                                 STATE["ok"] += 1
                         else:
                             glb = None
                             try:
-                                glb = _mesh_glb(txt, nm, png)
+                                glb = _mesh_glb(txt, nm, png, png_mime or "image/png")
                             except BaseException as e:
                                 _log("GLB 转换失败 %s: %r" % (nm, e))
                                 glb = None
@@ -5568,6 +5687,10 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         if _tex_miss:
             _log("贴图未关联 %d 个(按名字猜中 %d 个), 前 3 个: %s"
                  % (len(_tex_miss), _by_name_hit[0], ", ".join(_tex_miss[:3])))
+        _ns = more_noskip_line()
+        if _ns:
+            _log("[警告] " + _ns)
+            more_noskip_reset()
 
         # —— 并发解码待处理的 FSB5 音频(图片始终串行) ——
         if decode_tasks:
@@ -5611,7 +5734,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         _save_json(_progress_path(out), _snapshot(src, out, total, True))
         _record_history(STATE["task"], src, True)
         _register_project(out, STATE["task"])
-        _log("完成: 成功 %d(音频 %d), 失败 %d(音频 %d), 空引用 %d, 总耗时 %.1fs" % (
+        _log("完成: 成功 %d(音频 %d), 失败 %d, 跳过 %d(产物已存在/内容为空), 总耗时 %.1fs" % (
             STATE["ok"], STATE["aok"], STATE["fail"], STATE["afail"],
             STATE["skip"], time.time() - t0))
         _write_report(src, out, t0)
@@ -6696,37 +6819,96 @@ def _norm_name(n):
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", t)
 
 
+# Unity 项目里同一件东西有三层名字, 中间隔着一层命名约定:
+#   网格 AC_Belt(Clone) / 材质 M_AC_Belt 或 AC_Belt_Mat / 贴图 T_AC_Belt_D
+# 拿网格名直接跟贴图名比前缀, 命中率天然低 —— 得先把这层约定剥掉。
+_TEX_PREFIX = ("t_", "tex_", "tx_", "m_", "mat_", "sm_", "sk_", "mi_", "img_", "ui_")
+_TEX_SUFFIX = ("_d", "_diff", "_diffuse", "_albedo", "_basecolor", "_basecolour",
+               "_c", "_color", "_col", "_mat", "_mesh")
+
+
+def _tex_key(n):
+    """把 M_AC_Belt / T_AC_Belt_D / AC_Belt_Mat / AC_Belt(Clone) 全归到同一个 key: acbelt。"""
+    t = str(n or "").lower()
+    t = re.sub(r"\(clone\)", "", t)
+    t = re.sub(r"_[a-z]*lod\d+", "", t)
+    for p in _TEX_PREFIX:
+        if t.startswith(p) and len(t) > len(p) + 2:
+            t = t[len(p):]
+            break
+    for s in _TEX_SUFFIX:
+        if t.endswith(s) and len(t) > len(s) + 2:
+            t = t[:-len(s)]
+            break
+    t = re.sub(r"[_\-]?\d+$", "", t)
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", t)
+
+
 _TEX_BAD = ("normal", "nrm", "bump", "mask", "spec", "metal", "rough",
             "height", "gloss", "emiss", "occlusion", "ao", "cavity")
 
+# 这些槽才是"颜色/底色"。材质里第一个槽经常是 _BumpMap 或 _MaskTex,
+# 早先无条件取 cand[0] 会把法线贴图当底色挂上去(灰紫一片的由来之一)。
+_TEX_COLOR_SLOT = ("_maintex", "_basemap", "_basecolormap", "_basemap1",
+                   "_albedo", "_diffuse", "_maintexture", "_maintex1",
+                   "_basecolortex", "_colortex", "_tex", "_spr")
 
-def _tex_by_name(mesh_name, name_idx):
-    """材质链断了才走这条: 用网格名去猜贴图。
-    只认"前缀包含且够长(>=4)"的, 且排掉法线/遮罩这类非颜色贴图 —— 宁可不给, 也不能贴错。"""
-    nm = _norm_name(mesh_name)
-    if len(nm) < 4 or not name_idx:
+
+def _is_color_tex(name):
+    """这张贴图能不能当"底色"用。法线/遮罩/粗糙度一律不参与 ——
+    把法线贴图挂在 baseColor 上, 模型会变成一片灰紫, 比没贴图还难认。"""
+    t = str(name or "").lower()
+    if not t:
+        return False
+    if any(b in t for b in _TEX_BAD):
+        return False
+    # T_AC_Belt_N / xxx_nrm / xxx_norm 这种"结尾一个 n"的, 也是法线
+    if re.search(r"[_\-\s](n|nr|nrm|norm|normal)$", t):
+        return False
+    return True
+
+
+def _tex_by_name(names, name_idx):
+    """材质链断了才走这条: 用名字去猜贴图。
+    names 传候选列表(材质名 + 网格名), 两边都过 _tex_key 剥掉 M_/T_/_D 这层约定。
+    只认"相等或前缀包含且够长(>=4)"的, 且排掉法线/遮罩这类非颜色贴图 —— 宁可不给, 也不能贴错。"""
+    if isinstance(names, str):
+        names = [names]
+    if not name_idx:
         return 0
+    # 先整体找精确相等: M_AC_Belt 与 T_AC_Belt_D 剥完 key 都是 acbelt, 这种最可信
+    keys = [_tex_key(x) for x in names]
+    keys = [k for k in keys if len(k) >= 4]
+    for k in keys:
+        pid = name_idx.get(k)
+        if pid:
+            return pid
     best, best_len = 0, 0
-    for tn, pid in name_idx.items():
-        if len(tn) < 4:
-            continue
-        if any(b in tn for b in _TEX_BAD):
-            continue
-        if nm.startswith(tn) or tn.startswith(nm):
-            ln = min(len(nm), len(tn))
-            if ln > best_len:
-                best, best_len = pid, ln
+    for k in keys:
+        for tn, pid in name_idx.items():
+            if len(tn) < 4:
+                continue
+            if any(b in tn for b in _TEX_BAD):
+                continue
+            if k.startswith(tn) or tn.startswith(k):
+                ln = min(len(k), len(tn))
+                if ln > best_len:
+                    best, best_len = pid, ln
     return best
 
 
 def _mesh_info(objs):
-    """mesh path_id -> {tex, tf, m4, root, has_mat}。贴图/合并都靠这张表。"""
-    mat_tex, renders = {}, []
+    """mesh path_id -> {tex, tf, m4, root, has_mat, mat}。贴图/合并都靠这张表。"""
+    mat_tex, mat_name, renders = {}, {}, []
     for o in objs:
         tn = getattr(getattr(o, "type", None), "name", "")
         try:
             if tn == "Material":
                 m = o.read()
+                try:
+                    mat_name[o.path_id] = str(getattr(m, "m_Name", "") or "")
+                except BaseException:
+                    pass
                 te = getattr(getattr(m, "m_SavedProperties", None), "m_TexEnvs", None)
                 try:
                     entries = list(te)
@@ -6748,7 +6930,19 @@ def _mesh_info(objs):
                         mat_tex[o.path_id] = hit[0]
                         break
                 if o.path_id not in mat_tex and cand:
-                    mat_tex[o.path_id] = cand[0][1]
+                    # 兜底: 只接受"看起来像颜色槽"的那些, 槽名里带 bump/normal/mask 的坚决不要
+                    for k, pid in cand:
+                        kl = k.lower()
+                        if any(b in kl for b in _TEX_BAD):
+                            continue
+                        if kl.startswith("_") and kl[1:] in _TEX_COLOR_SLOT:
+                            mat_tex[o.path_id] = pid
+                            break
+                    else:
+                        for k, pid in cand:
+                            if not any(b in k.lower() for b in _TEX_BAD):
+                                mat_tex[o.path_id] = pid
+                                break
             elif tn in ("MeshRenderer", "SkinnedMeshRenderer"):
                 renders.append(o)
         except BaseException:
@@ -6760,7 +6954,8 @@ def _mesh_info(objs):
             mp = getattr(getattr(r, "m_Mesh", None), "path_id", 0) or 0
             if not mp:
                 continue
-            rec = out.setdefault(mp, {"tex": 0, "tf": None, "m4": None, "root": "", "has_mat": True})
+            rec = out.setdefault(mp, {"tex": 0, "tf": None, "m4": None, "root": "",
+                                      "has_mat": True, "mat": ""})
             mats = getattr(r, "m_Materials", None) or []
             if not mats:
                 rec["has_mat"] = False
@@ -6768,6 +6963,8 @@ def _mesh_info(objs):
                 pid = getattr(mo, "path_id", 0) or 0
                 if pid and pid in mat_tex:
                     rec["tex"] = mat_tex[pid]
+                    if not rec["mat"]:
+                        rec["mat"] = mat_name.get(pid, "")
                     break
             tf = _renderer_transform(r)
             if tf is not None:
@@ -6899,12 +7096,13 @@ def _scene_glb(items, name="scene", limit_verts=160000):
 
     images, textures, materials = [], [], []
     for i, m in enumerate(mats):
-        png = m.pop("_png", None)
+        tex = m.pop("_png", None)
+        png, mime = (tex if isinstance(tex, tuple) else (tex, "image/png")) if tex else (None, "")
         if png:
             off = sum(len(b) for b in bins)
             bins.append(_pad4(png))
             views.append({"buffer": 0, "byteOffset": off, "byteLength": len(png)})
-            images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+            images.append({"bufferView": len(views) - 1, "mimeType": mime or "image/png"})
             textures.append({"sampler": 0, "source": len(images) - 1})
             m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": len(textures) - 1}
         materials.append(m)
@@ -7002,24 +7200,68 @@ def _tex_png_index(tex_dir):
     return idx
 
 
-def _tex_png_bytes(pid, png_index, by_pid):
-    """先把已导出的 PNG 拿来用(零解码), 没有才现场解一次。"""
+# GLB 内嵌贴图的长边上限。一个 334 MB 的包能拆出 245 个网格, 每个若塞 2K/4K PNG,
+# 合并出来的 GLB 就是几十 MB、解码后几百 MB 显存, 手机预览直接 OOM。
+# 1024 在手机屏上肉眼够用; 设 0 关闭限流(想要原图时)。
+try:
+    GLB_TEX_MAX = int(os.environ.get("GLB_TEX_MAX") or 1024)
+except BaseException:
+    GLB_TEX_MAX = 1024
+
+
+def _fit_tex(data, max_side=None):
+    """把贴图压到长边 <= max_side, 返回 (bytes, mime)。
+    尺寸没超就一个字节都不动 —— 纯色/低熵纹理的 PNG 本来就比 JPEG 小,
+    无脑转码会把文件转大。只有缩放之后才在 PNG/JPEG 里挑小的那个。"""
+    max_side = GLB_TEX_MAX if max_side is None else max_side
+    if not data:
+        return None, ""
+    if not max_side:
+        return data, "image/png"
+    try:
+        from PIL import Image as _Im
+        im = _Im.open(io.BytesIO(data))
+        w, h = im.size
+        if max(w, h) <= max_side:
+            return data, "image/png"
+        r = float(max_side) / float(max(w, h))
+        im = im.resize((max(1, int(w * r)), max(1, int(h * r))), _Im.LANCZOS)
+        has_a = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+        if has_a:
+            buf = io.BytesIO()
+            im.convert("RGBA").save(buf, "PNG", optimize=True)
+            return buf.getvalue(), "image/png"
+        pbuf = io.BytesIO()
+        im.convert("RGB").save(pbuf, "PNG", optimize=True)
+        jbuf = io.BytesIO()
+        im.convert("RGB").save(jbuf, "JPEG", quality=85)
+        if len(jbuf.getvalue()) < len(pbuf.getvalue()):
+            return jbuf.getvalue(), "image/jpeg"
+        return pbuf.getvalue(), "image/png"
+    except BaseException:
+        # Pillow 打不开就原样塞回去, 宁可文件大也不能没有贴图
+        return data, "image/png"
+
+
+def _tex_png_bytes(pid, png_index, by_pid, max_side=None):
+    """先把已导出的 PNG 拿来用(零解码), 没有才现场解一次。
+    返回 (bytes, mime); 超过 max_side 会被压一道, mime 可能是 image/jpeg。"""
     p = png_index.get(pid)
     if p:
         try:
             with open(p, "rb") as f:
-                return f.read()
+                return _fit_tex(f.read(), max_side)
         except OSError:
             pass
     o = by_pid.get(pid)
     if o is None:
-        return None
+        return None, ""
     try:
         buf = io.BytesIO()
         o.read().image.save(buf, "PNG")
-        return buf.getvalue()
+        return _fit_tex(buf.getvalue(), max_side)
     except BaseException:
-        return None
+        return None, ""
 
 
 # ===================== Mesh -> GLB(带贴图, 手机可直接看) =====================
@@ -7090,8 +7332,9 @@ def _obj_faces(txt):
     return pos, uvs, nrm, faces
 
 
-def _mesh_glb(obj_text, name, tex_png=None):
-    """OBJ 文本 + 可选贴图 -> GLB bytes。贴图为 None 时只出几何。"""
+def _mesh_glb(obj_text, name, tex_png=None, tex_mime="image/png"):
+    """OBJ 文本 + 可选贴图 -> GLB bytes。贴图为 None 时只出几何。
+    tex_mime 跟 _fit_tex 走: 超过 GLB_TEX_MAX 的无 alpha 贴图会变成 image/jpeg。"""
     pos, uvs, nrm, faces = _obj_faces(obj_text)
     if not pos or not faces:
         return None
@@ -7201,7 +7444,8 @@ def _mesh_glb(obj_text, name, tex_png=None):
         img_off = sum(len(b) for b in bins)
         bins.append(_pad4(tex_png))
         views.append({"buffer": 0, "byteOffset": img_off, "byteLength": len(tex_png)})
-        gjson["images"] = [{"bufferView": len(views) - 1, "mimeType": "image/png"}]
+        gjson["images"] = [{"bufferView": len(views) - 1,
+                            "mimeType": tex_mime or "image/png"}]
         gjson["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
         gjson["textures"] = [{"sampler": 0, "source": 0}]
         gjson["materials"] = [{
@@ -7236,7 +7480,25 @@ def _as_bytes(v):
         return v.encode("utf-8", "replace")
     return b""
 _MORE_LIMIT = 300          # JSON 里单个数组最多留 3 项 + 长度, 免得曲线/顶点把文件撑爆
-_MORE_WARNED = [False]     # "无类型树" 只提示一次, 否则几千条刷屏
+# 无类型树的对象只计数, 不逐条打日志。
+# 早先这里是个 _MORE_WARNED = [False] 想"只提示一次", 但它从来没被置成 True,
+# 结果 334 MB 的包里 612 个无类型树的 MonoBehaviour 就往日志里灌了 612 行同一句话。
+MORE_NOSKIP = {"n": 0, "by": {}}
+
+
+def more_noskip_reset():
+    MORE_NOSKIP["n"] = 0
+    MORE_NOSKIP["by"] = {}
+
+
+def more_noskip_line():
+    """跑完汇总成一行, 没东西就返回空串。"""
+    n = MORE_NOSKIP["n"]
+    if not n:
+        return ""
+    by = MORE_NOSKIP["by"]
+    parts = ["%s %d" % (k, v) for k, v in sorted(by.items(), key=lambda kv: -kv[1])][:6]
+    return "无类型树 %d 个, 已落 .bytes(不可读, 不是导出失败) · 按类型: %s" % (n, ", ".join(parts))
 
 
 def _jsonable(v, depth=0):
@@ -7345,8 +7607,13 @@ def _export_more(o, t, d):
     if not raw:
         return ("skip", "")
     dst = os.path.join(d, "%s_%s.bytes" % (t, o.path_id))
-    return ("ok" if _write_bytes(dst, raw) else "skip",
-            "%s 无类型树, 已落原始字节(不可读)" % t if not _MORE_WARNED[0] else "")
+    ok = _write_bytes(dst, raw)
+    if ok:
+        # 逐条打日志等于刷屏(六百多个对象 → 六百多行同一句话), 这里只记账,
+        # 由调用方在跑完时汇总成一行。日志是给人看的, 刷屏等于没信息。
+        MORE_NOSKIP["n"] += 1
+        MORE_NOSKIP["by"][t] = MORE_NOSKIP["by"].get(t, 0) + 1
+    return ("ok" if ok else "skip", "")
 
 
 # ===================== 序列帧表 -> 视频 =====================

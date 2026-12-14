@@ -518,6 +518,124 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "线程参数绑定", repr(e)[:200])
 
+    # 8.9 材质名反查 + 通道过滤(beta.14)
+    # 真包上只有 116/245 带贴上: 网格叫 AC_Belt(Clone), 材质叫 M_AC_Belt, 贴图叫
+    # T_AC_Belt_D —— 中间隔着一层命名约定, 拿网格名直猜命中率天然低。
+    try:
+        K = U._tex_key
+        for _raw, _want in (("M_AC_Belt", "acbelt"), ("T_AC_Belt_D", "acbelt"),
+                            ("AC_Belt_Mat", "acbelt"), ("SM_Hero_Body_LOD0", "herobody")):
+            assert K(_raw) == _want, "归一 %s -> %s, 期望 %s" % (_raw, K(_raw), _want)
+        assert not U._is_color_tex("T_AC_Belt_N"), "法线贴图被当底色了"
+        assert not U._is_color_tex("Knit_normal"), "法线贴图被当底色了"
+        assert U._is_color_tex("T_AC_Belt_D"), "底色贴图被误判成非颜色"
+        _ix = {K("T_AC_Belt_D"): 21, K("T_Grass_01"): 22}
+        assert U._tex_by_name(["M_AC_Belt"], _ix) == 21, "材质名反查没命中"
+        assert U._tex_by_name(["AC_Belt(Clone)"], _ix) == 21, "网格名反查没命中"
+        assert U._tex_by_name(["zzzz"], _ix) == 0, "不相关的名字也乱配"
+        say("PASS", "贴图关联", "M_/T_/_D 归一到同一 key · 材质名反查命中 · 法线/遮罩不进底色")
+    except AssertionError as e:
+        say("FAIL", "贴图关联", str(e))
+    except Exception as e:
+        say("FAIL", "贴图关联", repr(e)[:200])
+
+    # 8.10 产物体检: 从"只看 magic"改成结构校验(beta.14)
+    try:
+        import struct as _st9, json as _js9, io as _io9
+        _d = os.path.join(_TMP, "chk"); os.makedirs(_d, exist_ok=True)
+        _g = U._mesh_glb("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "tri", None)
+        _p = os.path.join(_d, "ok.glb")
+        with open(_p, "wb") as f:
+            f.write(_g)
+        assert U._check_product(_p, ".glb", len(_g))[0], "好 GLB 被判坏了"
+        _p2 = os.path.join(_d, "trunc.glb")
+        with open(_p2, "wb") as f:
+            f.write(_g[:40])
+        assert not U._check_product(_p2, ".glb", 40)[0], "截断 GLB 没判坏"
+        # 把 POSITION 的 count 改大, 造一个"能打开但越界"的 GLB
+        _jl = _st9.unpack("<I", _g[12:16])[0]
+        _gj = _js9.loads(_g[20:20 + _jl])
+        _gj["accessors"][0]["count"] = 99999
+        _jsb = _js9.dumps(_gj).encode()
+        _jsb += b" " * ((4 - len(_jsb) % 4) % 4)
+        _body = _g[20 + _jl:]
+        _bad = (_st9.pack("<III", 0x46546C67, 2, 12 + 8 + len(_jsb) + len(_body))
+                + _st9.pack("<II", len(_jsb), 0x4E4F534A) + _jsb + _body)
+        _p3 = os.path.join(_d, "ovf.glb")
+        with open(_p3, "wb") as f:
+            f.write(_bad)
+        _ok3, _why3 = U._check_product(_p3, ".glb", len(_bad))
+        assert not _ok3, "accessor 越界没判坏"
+        assert "越界" in _why3, "越界原因没写清: %s" % _why3
+        from PIL import Image as _Im9
+        _pb = _io9.BytesIO()
+        _Im9.new("RGB", (8, 8), (9, 9, 9)).save(_pb, "PNG")
+        _pv = _pb.getvalue()
+        _pp = os.path.join(_d, "a.png")
+        with open(_pp, "wb") as f:
+            f.write(_pv)
+        assert U._check_product(_pp, ".png", len(_pv))[0], "好 PNG 被判坏"
+        _pt = os.path.join(_d, "t.png")
+        with open(_pt, "wb") as f:
+            f.write(_pv[:-8])
+        assert not U._check_product(_pt, ".png", len(_pv) - 8)[0], "缺 IEND 的 PNG 没判坏"
+        say("PASS", "产物体检", "好 GLB 过 · 截断/accessor 越界判坏(带原因) · PNG 缺 IEND 判坏")
+    except AssertionError as e:
+        say("FAIL", "产物体检", str(e))
+    except Exception as e:
+        say("FAIL", "产物体检", repr(e)[:200])
+
+    # 8.11 GLB 内嵌贴图限流(beta.14): 245 个网格各塞 2K/4K, 手机预览必 OOM
+    try:
+        from PIL import Image as _ImA
+        import io as _ioA
+        _bb = _ioA.BytesIO()
+        _ImA.new("RGB", (2048, 2048), (200, 30, 30)).save(_bb, "PNG")
+        _raw = _bb.getvalue()
+        _out, _mime = U._fit_tex(_raw, 1024)
+        _im = _ImA.open(_ioA.BytesIO(_out))
+        assert max(_im.size) <= 1024, "没压到 1024 以内: %r" % (_im.size,)
+        assert len(_out) < len(_raw), "压完反而变大: %d -> %d" % (len(_raw), len(_out))
+        _sb = _ioA.BytesIO()
+        _ImA.new("RGB", (256, 256), (1, 2, 3)).save(_sb, "PNG")
+        _sv = _sb.getvalue()
+        _o2, _m2 = U._fit_tex(_sv, 1024)
+        assert _o2 == _sv, "尺寸没超也被动过了"
+        _ab = _ioA.BytesIO()
+        _ImA.new("RGBA", (2048, 1024), (1, 2, 3, 128)).save(_ab, "PNG")
+        _o3, _m3 = U._fit_tex(_ab.getvalue(), 1024)
+        assert _m3 == "image/png", "带 alpha 的转成 %s 会丢透明" % _m3
+        say("PASS", "贴图限流", "2048→1024 %d→%d B(%s) · 小图一个字节不动 · alpha 留 PNG"
+            % (len(_raw), len(_out), _mime))
+    except AssertionError as e:
+        say("FAIL", "贴图限流", str(e))
+    except Exception as e:
+        say("FAIL", "贴图限流", repr(e)[:200])
+
+    # 8.12 日志折叠(beta.14): 无类型树对象只计数, 跑完汇总一行
+    try:
+        class _O12:
+            def __init__(self, pid):
+                self.path_id = pid
+            def get_raw_data(self):
+                return b"\x00\x01\x02"
+        _d12 = os.path.join(_TMP, "nn"); os.makedirs(_d12, exist_ok=True)
+        U.more_noskip_reset()
+        for _i in range(5):
+            _stt, _m12 = U._export_more(_O12(99001 + _i), "MonoBehaviour", _d12)
+            assert _stt == "ok", "无类型树没落 .bytes: %r %r" % (_stt, _m12)
+            assert not _m12, "还在逐条返回提示: %r" % (_m12,)
+        assert U.MORE_NOSKIP["n"] == 5, "计数不对: %r" % (U.MORE_NOSKIP["n"],)
+        _line = U.more_noskip_line()
+        assert "MonoBehaviour 5" in _line, "汇总行没合并: %r" % (_line,)
+        U.more_noskip_reset()
+        assert U.more_noskip_line() == "", "重置后还有残留"
+        say("PASS", "日志折叠", "5 个无类型树对象 → 1 行汇总, 不再逐条刷屏")
+    except AssertionError as e:
+        say("FAIL", "日志折叠", str(e))
+    except Exception as e:
+        say("FAIL", "日志折叠", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:

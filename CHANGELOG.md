@@ -4,6 +4,36 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.14] — 2026-12-14 · beta
+
+按真机 334 MB 包的实际数据修的四类问题（不是合成样本）。
+
+### Fixed — 错误标签
+- 完成行里的 `空引用 %d` 打印的其实是 `STATE["skip"]`（产物已存在 / 内容为空 / 写 0 字节的合集），跟空引用无关。改为 `跳过 %d(产物已存在/内容为空)`。真机上看到的「空引用 740」并不存在。
+- 网格关联率日志后新增分类行：`材质链没打通 N 个: 无材质 a(装配在别处) · 有材质但贴图槽空/跨文件 b`。
+
+### Fixed — 日志折叠
+- `_MORE_WARNED` 全局开关从未被置 True，导致每个无类型树对象都返回提示、调用方逐条打印。334 MB 包里 612 个 MonoBehaviour 打了 612 行同一句话。改为只记账（`MORE_NOSKIP`），跑完汇总一行：`[警告] 无类型树 612 个, 已落 .bytes(不可读, 不是导出失败) · 按类型: ...`。
+
+### Fixed — 材质名反查与通道过滤
+- 新增 `_tex_key()`，把 `M_AC_Belt` / `AC_Belt_Mat` / `T_AC_Belt_D` / `AC_Belt(Clone)` 归一到同一个 key。原来用网格名直猜贴图，中间隔着 M_/T_/_D 一层命名约定。
+- 材质槽兜底不再无条件取第一个槽（第一个槽常是 `_BumpMap`，法线就被当成了底色）：先找 `_MainTex/_BaseMap/_BaseColorMap/...`，再退到槽名不含 bump/normal/mask 的候选。
+- 索引构建时先过 `_is_color_tex()`，法线/遮罩不进索引。
+
+### Added — GLB 内嵌贴图限分辨率
+- `_fit_tex()` / `GLB_TEX_MAX`（默认 1024，env 可覆盖，0 = 不限）。尺寸没超就一个字节不动；超了才缩，缩放后 PNG 与 JPEG 取小的；带 alpha 一律留 PNG。
+- 实测：纯色 2048 16,915→4,547 B；噪声 2048 1,141,639→216,762 B；带 alpha 2048 21,241→5,694 B；512 原样。
+
+### Changed — 产物体检
+- 从只看 magic 改为结构校验。GLB：版本、声明长度、JSON 可 parse、accessor 边界、texture source 越界、image mimeType。PNG 查 `IEND` 尾块；WAV 扫 `fmt `/`data`；json 可 parse；>64 MB 的 GLB 只验头。
+
+### Added — 自检 18 → 22 项
+新增 `贴图关联`、`产物体检`、`贴图限流`、`日志折叠`。四项均做反向验证（逻辑改坏后自检必须 FAIL）。x86 全量 `PASS=22 FAIL=0 SKIP=3`。
+
+### Not in this version
+- 无 TypeTree 的 Renderer/Material 关键字段二进制兜底解析。
+- 导出「保留骨架/节点路径」的动画友好模式。
+
 ## [1.2.0-beta.13] — 2026-12-14 · beta
 
 **The self-check stopped lying.** Two rows passed unconditionally, both printing `rc=1`.
