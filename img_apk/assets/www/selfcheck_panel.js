@@ -7,6 +7,10 @@
     '关闭': 'Close',
     '自检': 'Self-check',
     '无输出': 'No output',
+    '复制全部': 'Copy all',
+    '已复制': 'Copied',
+    '复制失败': 'Copy failed',
+    '完整报告: ': 'Full report: ',
     '面板渲染失败: ': 'Panel render failed: '
   };
 
@@ -55,9 +59,13 @@
       .replace(/^\[PASS\] 原生解码就绪/, '[PASS] native decoder ready')
       .replace(/^\[PASS\] 压缩纹理解出/, '[PASS] compressed texture decoded')
       .replace(/^\[PASS\] 转视频/, '[PASS] video encode')
-      .replace(/^\[PASS\] 运行/, '[PASS] run');
+      .replace(/^\[PASS\] 运行/, '[PASS] run')
+      .replace(/^\[PASS\] 启动耗时/, '[PASS] startup time')
+      .replace(/^\[SKIP\] 启动耗时/, '[SKIP] startup time')
+      .replace(/^\[PASS\] vgmstream CLI/, '[PASS] vgmstream CLI')
+      .replace(/^\[PASS\] vgmstream 解码/, '[PASS] vgmstream decode')
+      .replace(/^\[INFO\] 报告已导出/, '[INFO] report exported');
   }
-
   function colorOf(line) {
     if (line.indexOf('[PASS]') === 0) return '#4ade80';
     if (line.indexOf('[FAIL]') === 0) return '#f87171';
@@ -122,6 +130,38 @@
 
       card.appendChild(head);
       card.appendChild(body);
+
+      /* 底部操作条：整份自检一键复制（贴 Release Notes / Issue 用），并给出报告路径 */
+      var foot = document.createElement('div');
+      foot.style.cssText = 'padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);' +
+        'display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+
+      var copyBtn = document.createElement('button');
+      copyBtn.textContent = t('复制全部');
+      copyBtn.style.cssText = 'flex:0 0 auto;width:auto;font:600 13px -apple-system,system-ui,sans-serif;' +
+        'color:#0d1117;background:#6fb1ff;border:0;border-radius:9px;padding:8px 16px;cursor:pointer';
+      copyBtn.onclick = function () {
+        var raw = String(text || '');
+        var done = false;
+        try {
+          if (window.AppBridge && AppBridge.copyText) { AppBridge.copyText(raw); done = true; }
+        } catch (e) {}
+        if (!done) { try { navigator.clipboard.writeText(raw); done = true; } catch (e2) {} }
+        copyBtn.textContent = done ? t('已复制') : t('复制失败');
+        setTimeout(function () { copyBtn.textContent = t('复制全部'); }, 1600);
+      };
+      foot.appendChild(copyBtn);
+
+      var p = '';
+      try { if (window.AppBridge && AppBridge.selfCheckReportPath) p = String(AppBridge.selfCheckReportPath() || ''); } catch (e) {}
+      if (p) {
+        var tip = document.createElement('span');
+        tip.style.cssText = 'flex:1 1 160px;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;' +
+          'color:#8b98a5;word-break:break-all';
+        tip.textContent = t('完整报告: ') + p;
+        foot.appendChild(tip);
+      }
+      card.appendChild(foot);
       mask.appendChild(card);
       mask.onclick = function (e) { if (e.target === mask) { mask.parentNode.removeChild(mask); } };
       document.body.appendChild(mask);

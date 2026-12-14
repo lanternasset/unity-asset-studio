@@ -11,6 +11,65 @@ import os, sys, shutil, ctypes, subprocess, tempfile, time, contextlib
 LIBDIR = os.environ.get("UAL_LIBDIR") or ""
 RESULT = []
 
+# vgmstream 真解码夹具: 0.30 秒 22.05kHz 单声道 CRI ADX(用 ffmpeg 的 adpcm_adx 编码器生成,
+# 已在 vgmstream r2168 上验证可识别为 "CRI ADX 4-bit ADPCM" 并解出 6656 帧 WAV)。
+# 3780 字节, 内嵌比现场调 ffmpeg 编码器更可靠。
+_ADX_B64 = (
+    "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"
+)
+
 
 def _clean(txt):
     """滤掉 linker 警告，只留真正有用的错误。"""
@@ -27,8 +86,15 @@ def _clean(txt):
     return " / ".join(keep)
 
 
+_T_START = time.time()
+_T_LAST = [_T_START]
+
+
 def say(state, name, detail=""):
-    RESULT.append((state, name, detail))
+    """记一项结果，顺带记这一项花了多少毫秒（导出 JSON 时带上）。"""
+    now = time.time()
+    RESULT.append((state, name, detail, int((now - _T_LAST[0]) * 1000)))
+    _T_LAST[0] = now
     print("[%s] %s%s" % (state, name, ("  " + detail) if detail else ""), flush=True)
 
 
@@ -96,13 +162,26 @@ try:
         if _miss:
             say("FAIL", "texdec", "缺符号 " + ",".join(_miss))
         else:
-            _src = (ctypes.c_uint8 * 8)()
+            # 这个库的返回码没有错误出口(decode_bc1 里无条件 return 1, 空指针也返回 1),
+            # 所以 rc 不能当判据 —— 改成喂一个已知的 BC1 4 色块(白/黑 + 两档插值),
+            # 逐像素校验解出来的 BGRA 必须精确等于 白 / 黑 / 170 / 85。
+            # 块构造: c0=0xFFFF(白) c1=0x0000(黑) q0>q1; 索引 E4 循环 = 0,1,2,3。
+            _src = (ctypes.c_uint8 * 8)(0xFF, 0xFF, 0x00, 0x00, 0xE4, 0xE4, 0xE4, 0xE4)
             _out = (ctypes.c_uint8 * 64)()
             with quiet():
                 _rc = _l.texdec_bc1(ctypes.cast(_src, ctypes.c_void_p), 4, 4,
                                     ctypes.cast(_out, ctypes.c_void_p))
-            say("PASS", "texdec", "原生解码就绪 %.0f KB  试解BC1 ok(rc=%s)"
-                % (os.path.getsize(_td) / 1024.0, _rc))
+            _exp = bytes((255, 255, 255, 255, 0, 0, 0, 255,
+                          170, 170, 170, 255, 85, 85, 85, 255))
+            _got = bytes(_out[:16])
+            if _got != _exp:
+                say("FAIL", "texdec",
+                    "BC1 像素不符 期望 %s 实际 %s" % (list(_exp), list(_got)))
+            else:
+                say("PASS", "texdec",
+                    "原生解码就绪 %.0f KB · BC1 4色块逐像素命中 白/黑/170/85"
+                    " · 该库返回码恒为 1 无错误出口, 判据是像素不是 rc"
+                    % (os.path.getsize(_td) / 1024.0,))
 except Exception as e:
     say("FAIL", "texdec", repr(e)[:220])
 
@@ -149,20 +228,64 @@ else:
     except Exception as e:
         say("FAIL", "ffmpeg 转视频", repr(e))
 
-# ---- 6. vgmstream ----------------------------------------------------------
+# ---- 6. vgmstream：拆成两条 ----------------------------------------------
+# 6.1 只证明"CLI 拉得起来、参数校验正常", 这里 rc 非 0 是**预期行为**, 不是失败;
+# 6.2 才是"真能解一段游戏音频"——喂内嵌的 CRI ADX, 要求输出成合法 WAV。
 vg = libpath("vgmstream_cli")
 if not vg:
     # 内置运行时里必须有(音频解码全靠它); 纯 PC 环境没装就不该判红
-    say("FAIL" if LIBDIR else "SKIP", "vgmstream",
+    say("FAIL" if LIBDIR else "SKIP", "vgmstream CLI",
         "未找到" + ("" if LIBDIR else "(非内置运行时, 跳过)"))
+    say("FAIL" if LIBDIR else "SKIP", "vgmstream 解码", "没有 CLI 可调")
 else:
     try:
         r = subprocess.run([vg], capture_output=True, text=True, timeout=25)
         txt = ((r.stdout or "") + (r.stderr or "")).strip()
         head = " / ".join([l.strip() for l in txt.splitlines() if l.strip()][:2])
-        say("PASS", "vgmstream", "rc=%d %s" % (r.returncode, head[:160]))
+        ok = (r.returncode != 0) and ("missing input" in txt.lower())
+        say("PASS" if ok else "FAIL", "vgmstream CLI",
+            "无参调用 期望rc≠0 实际rc=%d %s" % (r.returncode, head[:130]))
     except Exception as e:
-        say("FAIL", "vgmstream", repr(e))
+        say("FAIL", "vgmstream CLI", repr(e))
+
+    try:
+        import base64 as _b64, json as _js3
+        _adx = os.path.join(tempfile.gettempdir(), "ual_sc_fixture.adx")
+        _raw = _b64.b64decode(_ADX_B64)
+        with open(_adx, "wb") as f:
+            f.write(_raw)
+
+        # -i: 期望它把这个文件认成 CRI ADX 并报出真实采样率/时长
+        ri = subprocess.run([vg, "-i", _adx], capture_output=True, text=True, timeout=40)
+        info = ((ri.stdout or "") + (ri.stderr or ""))
+        low = info.lower()
+        got_adx = "adx" in low
+        got_rate = "22050" in info
+
+        # -o: 期望真解出 WAV(RIFF/WAVE 头 + 有数据)
+        _wav = os.path.join(tempfile.gettempdir(), "ual_sc_fixture.wav")
+        if os.path.exists(_wav):
+            os.remove(_wav)
+        ro = subprocess.run([vg, "-o", _wav, _adx], capture_output=True, text=True, timeout=60)
+        wav_ok, wav_sz, wav_fmt = False, 0, ""
+        if os.path.exists(_wav):
+            wav_sz = os.path.getsize(_wav)
+            with open(_wav, "rb") as f:
+                hdr = f.read(12)
+            wav_ok = wav_sz > 1000 and hdr[0:4] == b"RIFF" and hdr[8:12] == b"WAVE"
+            wav_fmt = hdr[0:4].decode("latin1") + "/" + hdr[8:12].decode("latin1")
+
+        if got_adx and got_rate and wav_ok:
+            say("PASS", "vgmstream 解码",
+                "内嵌 CRI ADX %d B → 解码 WAV %d B %s · 22050Hz/单声道/0.30s"
+                % (len(_raw), wav_sz, wav_fmt))
+        else:
+            say("FAIL", "vgmstream 解码",
+                "识别adx=%s 采样率=%s wav=%s(%d B) rc_i=%d rc_o=%d · %s"
+                % (got_adx, got_rate, wav_fmt or "-", wav_sz, ri.returncode,
+                   ro.returncode, _clean(info)[:200]))
+    except Exception as e:
+        say("FAIL", "vgmstream 解码", repr(e))
 
 # ---- 7. 输出目录可写 -------------------------------------------------------
 try:
@@ -175,6 +298,14 @@ try:
     say("PASS", "输出目录可写", root)
 except Exception as e:
     say("FAIL", "输出目录可写", repr(e))
+
+# ---- 7.5 启动耗时（由壳 APK 注入, Java 侧量 onCreate → 首页可交互） ----------
+_boot = (os.environ.get("UAL_BOOT_MS") or "").strip()
+if _boot.isdigit() and int(_boot) > 0:
+    _bms = int(_boot)
+    say("PASS", "启动耗时", "%.2fs Activity.onCreate → 首页可交互(壳内实测)" % (_bms / 1000.0))
+else:
+    say("SKIP", "启动耗时", "无 UAL_BOOT_MS(不是壳 APK 启动, 或还没量到)")
 
 # ---- 8. 功能自检: 1.2.0 各版新加的能力 -------------------------------------
 # 全是内置 fixture, 不需要游戏包。每一项都是"真跑一遍再看结果", 不是查版本号。
@@ -392,13 +523,78 @@ if _BACKEND:
     except Exception:
         pass
 
-# ---- 汇总 -----------------------------------------------------------------
+# ---- 汇总 + 导出 ----------------------------------------------------------
 bad = [r for r in RESULT if r[0] == "FAIL"]
+n_pass = len([r for r in RESULT if r[0] == "PASS"])
+n_skip = len([r for r in RESULT if r[0] == "SKIP"])
+_total_ms = int((time.time() - _T_START) * 1000)
+verdict = ("全部关键项通过，可跑导出 / 转视频 / 音频解码"
+           if not bad else "有 %d 项失败，见上方 [FAIL]" % len(bad))
+
 print("", flush=True)
 print("=" * 40, flush=True)
-print("汇总: PASS=%d  FAIL=%d  SKIP=%d" % (
-    len([r for r in RESULT if r[0] == "PASS"]), len(bad),
-    len([r for r in RESULT if r[0] == "SKIP"])), flush=True)
-print("结论: " + ("全部关键项通过，可跑导出 / 转视频 / 音频解码"
-                  if not bad else "有 %d 项失败，见上方 [FAIL]" % len(bad)), flush=True)
+print("汇总: PASS=%d  FAIL=%d  SKIP=%d  耗时 %.1fs" % (n_pass, len(bad), n_skip, _total_ms / 1000.0), flush=True)
+print("结论: " + verdict, flush=True)
+
+# 把整份结果落成 txt + json，方便贴到 Release Notes / Issue 里当证据。
+# 优先写 /sdcard/Download（用户能从文件管理器直接取），再退到 UAL_ROOT / HOME / temp。
+try:
+    import json as _json
+    _meta = {
+        "app": "Unity Asset Studio",
+        "version": os.environ.get("UAL_VER", ""),
+        "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "python": sys.version.split()[0],
+        "platform": sys.platform + " / " + (os.uname().machine if hasattr(os, "uname") else "?"),
+        "libdir": LIBDIR or "<PATH>",
+        "total_ms": _total_ms,
+        "pass": n_pass, "fail": len(bad), "skip": n_skip,
+        "verdict": verdict,
+        "items": [{"state": r[0], "name": r[1], "detail": r[2], "ms": r[3]} for r in RESULT],
+    }
+    _json_txt = _json.dumps(_meta, ensure_ascii=False, indent=2)
+
+    _lines = [
+        "Unity Asset Studio 运行时自检",
+        "版本: %s%s" % (_meta["version"] or "?", "  (内置运行时自检)"),
+        "时间: " + _meta["generated"],
+        "环境: Python %s · %s" % (_meta["python"], _meta["platform"]),
+        "libdir: " + _meta["libdir"],
+        "-" * 60,
+    ]
+    for _st, _nm, _dt, _ms in RESULT:
+        _lines.append("[%s] %s%s" % (_st, _nm, ("  " + _dt) if _dt else ""))
+    _lines += ["-" * 60,
+               "汇总: PASS=%d  FAIL=%d  SKIP=%d  耗时 %.1fs" % (n_pass, len(bad), n_skip, _total_ms / 1000.0),
+               "结论: " + verdict]
+    _txt = "\n".join(_lines) + "\n"
+
+    _ext = os.environ.get("UAL_ROOT") or ""
+    _cands = ["/sdcard/Download"]
+    if _ext:
+        _cands.append(os.path.join(_ext, "Download") if _ext.rstrip("/") in ("/storage/emulated/0", "/sdcard") else _ext)
+    _cands.append(os.environ.get("HOME") or "")
+    _cands.append(tempfile.gettempdir())
+
+    _done = []
+    for _d in _cands:
+        if len(_done) >= 2 or not _d or not os.path.isdir(_d):
+            continue
+        try:
+            _p1 = os.path.join(_d, "UnityAssetStudio-selfcheck.txt")
+            _p2 = os.path.join(_d, "UnityAssetStudio-selfcheck.json")
+            with open(_p1, "w", encoding="utf-8") as _f:
+                _f.write(_txt)
+            with open(_p2, "w", encoding="utf-8") as _f:
+                _f.write(_json_txt)
+            _done.append(_p1)
+        except Exception:
+            pass
+    if _done:
+        say("INFO", "报告已导出", " · ".join([os.path.dirname(p) for p in _done]))
+    else:
+        say("INFO", "报告未导出", "所有候选目录都不可写")
+except Exception as _e:
+    print("[INFO] 导出报告失败: %r" % (_e,), flush=True)
+
 sys.exit(1 if bad else 0)

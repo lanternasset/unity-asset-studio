@@ -4,6 +4,25 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.13] — 2026-12-14 · beta
+
+**The self-check stopped lying.** Two rows passed unconditionally, both printing `rc=1`.
+
+`texdec` called `texdec_bc1` on an all-zero block and marked `PASS` no matter what came back — and `decode_bc1` in the bundled native lib has **no error exit at all**: it returns `1` on every path, including a null pointer. The `rc` carried zero information. It now decodes a known BC1 block (`c0=0xFFFF` white, `c1=0x0000` black, indices `E4` = 0,1,2,3) and compares the four output pixels byte-for-byte against white / black / 170 / 85. Verified on x86: pixels match exactly; the same call on a zeroed block still returns `1`, which is exactly why the assertion had to move off `rc`.
+
+`vgmstream` ran the CLI with no arguments, got `rc=1 missing input file(s)`, and called that `PASS` — it only ever proved the binary launches. Split into two rows:
+
+- `vgmstream CLI` — no-arg call, **expected** `rc≠0` plus `missing input` in the text. The expectation is now written into the row.
+- `vgmstream 解码` — a 3,780-byte CRI ADX fixture is embedded in `selfcheck.py`; it must be identified (`ADX`, `22050 Hz`) and decoded to a real `RIFF/WAVE` file over 1 KB. Verified locally with vgmstream r2168 (the same build shipped in the APK): 3,780 B → 13,356 B WAV, 6,656 samples, 0.30 s.
+
+Both new assertions fail when they should: a fake CLI that exits `0` gives `[FAIL] vgmstream CLI 期望rc≠0 实际rc=0`, and random bytes fed through the decode row give `[FAIL] vgmstream 解码 … rc_o=1 failed opening`.
+
+Also in this version:
+
+- **The report is exportable.** `selfcheck.py` writes `UnityAssetStudio-selfcheck.txt` and `.json` (per-item state/name/detail/ms, version, python, platform, totals) to `Download/`, falling back to the output root and app storage. The panel gained a `复制全部` button and shows the path. Paste either into a release note or an issue and the numbers are on the record.
+- **Startup time is measured, not claimed.** The shell records `onCreate → onPageFinished`, passes it as `UAL_BOOT_MS`, and the self-check reports `启动耗时 1.34s Activity.onCreate → 首页可交互`. Outside the shell it reports `SKIP` instead of inventing a number.
+- Self-check totals now carry elapsed time (`汇总: PASS=18 FAIL=0 SKIP=3 耗时 1.3s`), each row carries its own `ms` in the JSON.
+
 ## [1.2.0-beta.12] — 2026-12-14 · beta
 
 **Regression, fixed: `APK 直解` was dead from beta.9 to beta.11.** Beta.9 added `do_merge` to `_worker` and passed it from both call sites — but `/api/apk` starts `_apk_worker`, a different function that never grew the parameter. `threading.Thread(target=_apk_worker, kwargs={...do_merge...})` raised `TypeError` at argument binding, before the body ran: no log line, no error, `STATE["phase"]` stayed `loading` forever. Two taps of 开始直解 produced nothing but a frozen `0/0`.

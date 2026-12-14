@@ -110,10 +110,14 @@ public class MainActivity extends Activity {
     private android.widget.TextView overlayText;
     private android.widget.ProgressBar overlayBar;
     private long lastBack = 0L;
+    /** onCreate 到首页 onPageFinished 的毫秒数，量一次就固定；自检里读 UAL_BOOT_MS 用。 */
+    private volatile long bootMs = 0L;
+    private long tCreate = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        tCreate = System.currentTimeMillis();
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -134,6 +138,9 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
+                if (bootMs == 0L && tCreate > 0L) {
+                    bootMs = System.currentTimeMillis() - tCreate;
+                }
                 injectHints(v);
             }
         });
@@ -152,7 +159,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r33";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r34";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -335,6 +342,7 @@ public class MainActivity extends Activity {
             env.put("UAL_LIBDIR", libDir);
             env.put("UAL_VER", verName());
             env.put("UAL_ROOT", outRoot());
+            if (bootMs > 0L) env.put("UAL_BOOT_MS", String.valueOf(bootMs));
             env.put("HOME", getFilesDir().getAbsolutePath());
             env.put("TMPDIR", getFilesDir().getAbsolutePath());
             env.put("LANG", "C.UTF-8");
@@ -872,10 +880,19 @@ public class MainActivity extends Activity {
                 }
             }).start();
         }
+        /** 自检报告的落地路径（selfcheck.py 自己会写，这里只是告诉前端去哪找）。 */
+        @JavascriptInterface
+        public String selfCheckReportPath() {
+            try {
+                File dl = new File(Environment.getExternalStorageDirectory(), "Download");
+                File f = new File(dl, "UnityAssetStudio-selfcheck.txt");
+                if (f.exists()) return f.getAbsolutePath();
+            } catch (Throwable ignored) {}
+            return new File(getFilesDir(), "selfcheck.txt").getAbsolutePath();
+        }
         /** 触觉反馈。kind: "light"(默认) / "medium" / "heavy" / "double" */
         @JavascriptInterface
-        public void haptic(String kind) {
-            try {
+        public void haptic(String kind) {            try {
                 Vibrator v = null;
                 if (Build.VERSION.SDK_INT >= 31) {
                     VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
