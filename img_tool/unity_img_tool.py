@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.11"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.12"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4413,6 +4413,24 @@ def _apply_bundle_key(cfg):
         return "设置失败: %r" % (e,)
 
 
+def _safe_worker(fn, *args, **kwargs):
+    """后台线程统一入口: 连"参数名写错导致 TypeError"这种函数都没进的错,
+    也要落成一条日志并结束任务, 否则界面永远停在 loading。"""
+    try:
+        fn(*args, **kwargs)
+    except BaseException as e:
+        try:
+            _log("后台任务异常退出: %r" % (e,))
+            traceback.print_exc()
+        except BaseException:
+            pass
+        with LOCK:
+            STATE["error"] = str(e)
+            STATE["running"] = False
+            STATE["done"] = True
+            STATE["phase"] = "idle"
+
+
 def _flag(cfg, key, default):
     v = cfg.get(key, None)
     return default if v is None else bool(v)
@@ -4437,7 +4455,8 @@ def _kinds(cfg):
 
 
 def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_mesh=False,
-                do_text=True, do_font=True, do_mono=True, do_mat=True, do_shader=True, do_clip=True):
+                do_text=True, do_font=True, do_mono=True, do_mat=True, do_shader=True, do_clip=True,
+                do_merge=True):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4528,7 +4547,7 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         if _boot_unitypy():
             _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env,
                     do_mesh=do_mesh, do_text=do_text, do_font=do_font, do_mono=do_mono,
-                    do_mat=do_mat, do_shader=do_shader, do_clip=do_clip)
+                    do_mat=do_mat, do_shader=do_shader, do_clip=do_clip, do_merge=do_merge)
         if cnt["image"] or cnt["audio"] or cnt["video"]:
             _log("汇总: 直读媒体 图 %d / 音 %d / 视频 %d, 另有引擎内导出见上" %
                  (cnt["image"], cnt["audio"], cnt["video"]))
@@ -7742,7 +7761,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, json.dumps({"ok": False, "msg": "已在运行"})); return
             cfg = self._read_cfg()
             src = (cfg.get("src") or DEFAULT_SRC).strip()
-            threading.Thread(target=_scan_worker, args=(src,), daemon=True).start()
+            threading.Thread(target=_safe_worker, args=(_scan_worker, src), daemon=True).start()
             self._send(200, json.dumps({"ok": True})); return
 
         if self.path.startswith("/api/replace"):
@@ -7768,8 +7787,8 @@ class Handler(BaseHTTPRequestHandler):
                     "cur": "", "logs": [], "task": tname, "out_dir": out, "cfg": cfg,
                     "mode": "replace", "scan_items": []})
             PAUSE_EVT.set()
-            threading.Thread(target=_replace_worker,
-                             args=(src, out, mappings, force_rgba), daemon=True).start()
+            threading.Thread(target=_safe_worker,
+                             args=(_replace_worker, src, out, mappings, force_rgba), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out})); return
 
         if self.path.startswith("/api/rpg"):
@@ -7794,7 +7813,7 @@ class Handler(BaseHTTPRequestHandler):
                     "cur": "", "logs": [], "task": _safe_name(name) or "rpg", "out_dir": out,
                     "cfg": cfg, "mode": "rpg"})
             PAUSE_EVT.set()
-            threading.Thread(target=_rpg_worker, args=(src, out, key), daemon=True).start()
+            threading.Thread(target=_safe_worker, args=(_rpg_worker, src, out, key), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out})); return
 
         if self.path.startswith("/api/sprite"):
@@ -7830,8 +7849,8 @@ class Handler(BaseHTTPRequestHandler):
                     "cur": "", "logs": [], "task": _safe_name(name), "out_dir": out, "cfg": cfg,
                     "mode": "sprite"})
             PAUSE_EVT.set()
-            threading.Thread(target=_sprite_worker,
-                             args=(src, images, cols, rows, fps, audio, loop, out, name, fw_in, fh_in),
+            threading.Thread(target=_safe_worker,
+                             args=(_sprite_worker, src, images, cols, rows, fps, audio, loop, out, name, fw_in, fh_in),
                              daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out})); return
 
@@ -7890,8 +7909,8 @@ class Handler(BaseHTTPRequestHandler):
                     "aok": 0, "afail": 0, "cur": "", "logs": [], "task": tname,
                     "out_dir": out, "cfg": cfg, "mode": "apk", "scan_items": []})
             PAUSE_EVT.set()
-            threading.Thread(target=_apk_worker,
-                             args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
+            threading.Thread(target=_safe_worker,
+                             args=(_apk_worker, apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
                              kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
@@ -7931,8 +7950,8 @@ class Handler(BaseHTTPRequestHandler):
                 "aok": 0, "afail": 0, "unsup": 0, "etcdec": 0,
                 "cur": "", "logs": [], "task": tname, "out_dir": out, "cfg": cfg})
         PAUSE_EVT.set()
-        threading.Thread(target=_worker,
-                         args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
+        threading.Thread(target=_safe_worker,
+                         args=(_worker, src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
                          kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 

@@ -359,6 +359,34 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "合并/世界变换", repr(e)[:200])
 
+    # 8.8 后台线程参数绑定 + 异常兜底(beta.12)
+    # 教训: beta.9 给 _worker 加了 do_merge, 却忘了 _apk_worker,
+    # /api/apk 的 threading.Thread(target=_apk_worker, kwargs=...do_merge...) 在参数绑定阶段
+    # 就 TypeError, 函数体一步没跑, 一条日志都不打, 界面永远停在 loading。
+    try:
+        import inspect, contextlib, io as _io
+        _sig_a = inspect.signature(U._apk_worker)
+        _sig_a.bind(None, None, True, True, True, True, True, do_mesh=True, do_merge=True)
+        _sig_w = inspect.signature(U._worker)
+        _sig_w.bind(None, None, True, True, True, True, True, do_mesh=True, do_merge=True)
+        assert hasattr(U, "_safe_worker"), "缺 _safe_worker"
+        _st = U.STATE
+        _bak = dict(_st)
+        try:
+            _st.update({"logs": [], "error": "", "running": True, "done": False, "phase": "loading"})
+            with contextlib.redirect_stderr(_io.StringIO()):
+                U._safe_worker(lambda a: None)   # 少传一个参数, 必然 TypeError
+            assert _st["error"], "兜底没把异常写进 error"
+            assert any("后台任务异常退出" in x for x in _st["logs"]), "兜底没落日志"
+            assert _st["running"] is False and _st["done"] is True, "兜底没结束任务"
+        finally:
+            _st.clear(); _st.update(_bak)
+        say("PASS", "线程参数绑定", "_apk_worker/_worker 可绑定 · 异常兜底生效")
+    except AssertionError as e:
+        say("FAIL", "线程参数绑定", str(e))
+    except Exception as e:
+        say("FAIL", "线程参数绑定", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:

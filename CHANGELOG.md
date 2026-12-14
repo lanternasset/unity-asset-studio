@@ -4,6 +4,16 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.12] — 2026-12-14 · beta
+
+**Regression, fixed: `APK 直解` was dead from beta.9 to beta.11.** Beta.9 added `do_merge` to `_worker` and passed it from both call sites — but `/api/apk` starts `_apk_worker`, a different function that never grew the parameter. `threading.Thread(target=_apk_worker, kwargs={...do_merge...})` raised `TypeError` at argument binding, before the body ran: no log line, no error, `STATE["phase"]` stayed `loading` forever. Two taps of 开始直解 produced nothing but a frozen `0/0`.
+
+The dashboard's new clock made it visible (`加载序列化文件… 已 0:19`) while the log stayed empty — an empty log during `loading` is impossible if the worker actually started, because `引擎判定` is logged first.
+
+- `_apk_worker` takes `do_merge` and forwards it to `_worker`
+- every background thread now goes through `_safe_worker(fn, *args, **kwargs)`: an exception anywhere, **including argument binding**, is logged as `后台任务异常退出: TypeError(...)` and closes the task (`running=False`, `done=True`, `phase=idle`) instead of hanging
+- self-check gained `线程参数绑定`: `inspect.signature().bind()` against the exact kwargs both call sites use, plus a deliberately mis-called `_safe_worker` to prove the fallback logs and closes
+
 ## [1.2.0-beta.11] — 2026-12-14 · beta
 
 `APK 直解` on a real package sits at `加载序列化文件…(此阶段无逐条进度)` with `0/0` and a frozen bar for minutes. `UnityPy.load` is a single blocking call — there is genuinely nothing to count — but the UI gave no way to tell "working" from "hung".
