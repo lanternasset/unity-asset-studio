@@ -4,6 +4,14 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.11] — 2026-12-14 · beta
+
+`APK 直解` on a real package sits at `加载序列化文件…(此阶段无逐条进度)` with `0/0` and a frozen bar for minutes. `UnityPy.load` is a single blocking call — there is genuinely nothing to count — but the UI gave no way to tell "working" from "hung".
+
+The status line now carries a clock: `加载序列化文件… 已 1:23（此阶段无逐条进度，日志每 3 秒一行心跳）`. The elapsed time comes from `started`, set when `/api/run` flips into `loading`, so it keeps counting even though nothing else moves.
+
+Stuck detection uses a heartbeat. `_log()` stamps `STATE["beat"]`, and `/api/status` returns both `beat` and `now`. `_beat()` already logs `Unity 正在解析数据… 已 N 秒` every 3 seconds while the blocking call runs, so any working load refreshes the beat. If 20 seconds pass with no beat while `running` is true, the line turns red: `⚠ 后端 25 秒没输出，可能卡住 · 本次已 1:23`. If the whole backend is gone, `/api/status` stops answering and the existing offline banner takes over instead.
+
 ## [1.2.0-beta.10] — 2026-12-14 · beta
 
 Removing a project from the gallery used to only drop the entry from `~/.unity_projects.json`; the folder stayed on disk with no way to get rid of it from inside the app.

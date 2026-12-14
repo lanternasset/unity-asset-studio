@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.10"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.11"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -210,6 +210,7 @@ def _log(msg):
     with LOCK:
         STATE["logs"].append("[%s] %s" % (time.strftime("%H:%M:%S"), msg))
         STATE["logs"] = STATE["logs"][-400:]
+        STATE["beat"] = time.time()      # 界面上判断"还活着"的唯一依据
 
 
 def _load_json(path, default):
@@ -7493,6 +7494,8 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 d = dict(STATE)
             d["ver"] = VERSION
+            d["now"] = time.time()
+            d["beat"] = float(d.get("beat") or 0.0)
             d["root"] = ROOT_OUT
             d["port"] = PORT
             d["env"] = "embedded" if os.environ.get("UAL_LIBDIR") else "termux"
@@ -7759,7 +7762,8 @@ class Handler(BaseHTTPRequestHandler):
             out = os.path.join(ROOT_OUT, tname + "_替换")
             _record_history(tname, src, False)
             with LOCK:
-                STATE.update({"running": True, "done": False, "error": "", "phase": "loading",
+                STATE.update({"started": time.time(), "phase_at": time.time(),
+                          "running": True, "done": False, "error": "", "phase": "loading",
                     "paused": False, "processed": 0, "total": len(mappings), "ok": 0, "fail": 0,
                     "cur": "", "logs": [], "task": tname, "out_dir": out, "cfg": cfg,
                     "mode": "replace", "scan_items": []})
@@ -7784,7 +7788,8 @@ class Handler(BaseHTTPRequestHandler):
             if key and len(key) != 32:
                 self._send(200, json.dumps({"ok": False, "msg": "key 需为 32 位 hex"})); return
             with LOCK:
-                STATE.update({"running": True, "done": False, "error": "", "phase": "loading",
+                STATE.update({"started": time.time(), "phase_at": time.time(),
+                          "running": True, "done": False, "error": "", "phase": "loading",
                     "paused": False, "processed": 0, "total": 0, "ok": 0, "fail": 0, "skip": 0,
                     "cur": "", "logs": [], "task": _safe_name(name) or "rpg", "out_dir": out,
                     "cfg": cfg, "mode": "rpg"})
@@ -7819,7 +7824,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps({"ok": False, "msg": "音频文件不存在: " + audio})); return
             out = os.path.join(ROOT_OUT, _safe_name(name) + "_视频")
             with LOCK:
-                STATE.update({"running": True, "done": False, "error": "", "phase": "loading",
+                STATE.update({"started": time.time(), "phase_at": time.time(),
+                          "running": True, "done": False, "error": "", "phase": "loading",
                     "paused": False, "processed": 0, "total": 0, "ok": 0, "fail": 0, "skip": 0,
                     "cur": "", "logs": [], "task": _safe_name(name), "out_dir": out, "cfg": cfg,
                     "mode": "sprite"})
@@ -7878,7 +7884,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
             with LOCK:
-                STATE.update({"running": True, "done": False, "error": "", "phase": "loading",
+                STATE.update({"started": time.time(), "phase_at": time.time(),
+                          "running": True, "done": False, "error": "", "phase": "loading",
                     "paused": False, "processed": 0, "total": 0, "ok": 0, "fail": 0, "skip": 0,
                     "aok": 0, "afail": 0, "cur": "", "logs": [], "task": tname,
                     "out_dir": out, "cfg": cfg, "mode": "apk", "scan_items": []})
@@ -7917,7 +7924,8 @@ class Handler(BaseHTTPRequestHandler):
 
         _record_history(tname, src, False)
         with LOCK:
-            STATE.update({"running": True, "done": False, "error": "", "phase": "loading",
+            STATE.update({"started": time.time(), "phase_at": time.time(),
+                          "running": True, "done": False, "error": "", "phase": "loading",
                 "paused": False, "resume": False,
                 "processed": 0, "total": 0, "ok": 0, "fail": 0, "skip": 0,
                 "aok": 0, "afail": 0, "unsup": 0, "etcdec": 0,

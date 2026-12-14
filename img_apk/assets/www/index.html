@@ -504,7 +504,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.10';
+var APP_VER = '1.2.0-beta.11';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1902,6 +1902,7 @@ function updApk(s){
   const p = s.total ? Math.round(s.processed/s.total*100) : 0;
   document.getElementById('a-bar').style.width = p+'%';
   const st = document.getElementById('a-status');
+  st.style.color = '';
   if(s.paused){ st.textContent = '已暂停，点「继续」接着跑'; }
   else if(s.phase==='unpack_bundle'){ st.textContent = '解压安装包容器… '+fmtBytes(s.processed)+' / '+fmtBytes(s.total)+' '+(s.cur||''); }
   else if(s.phase==='unpack'){ st.textContent = '解出 APK 内数据… '+(s.cur||''); }
@@ -1914,7 +1915,19 @@ function updApk(s){
   else if(s.phase==='renpy_scan'){ st.textContent = "Ren'Py · 解析归档索引…"; }
   else if(s.phase==='renpy'){ st.textContent = "Ren'Py 提取中… "+s.processed+'/'+s.total+' '+(s.cur||''); }
   else if(s.phase==='love'){ st.textContent = 'Love2D 解包中… '+s.processed+'/'+s.total; }
-  else if(s.phase==='loading'){ st.textContent = '加载序列化文件…(此阶段无逐条进度)'; }
+  else if(s.phase==='loading'){
+    // 这一段后端在 UnityPy.load 里, 没有逐条进度, 只能靠"已跑多久 + 心跳有没有断"判断死活
+    const sec = s.started ? Math.max(0, Date.now()/1000 - s.started) : 0;
+    const gap = (s.beat > 0 && s.now) ? Math.max(0, s.now - s.beat) : 0;
+    if(s.running && gap > 20){
+      st.textContent = mvT('⚠ 后端 '+Math.round(gap)+' 秒没输出，可能卡住 · 本次已 '+fmtTime(sec),
+                           '⚠ No output for '+Math.round(gap)+'s, may be stuck · '+fmtTime(sec));
+      st.style.color = '#ff6b6b';
+    } else {
+      st.textContent = mvT('加载序列化文件… 已 '+fmtTime(sec)+'（此阶段无逐条进度，日志每 3 秒一行心跳）',
+                           'Loading serialized files… '+fmtTime(sec)+' (heartbeat every 3s in log)');
+    }
+  }
   else if(s.running){ st.textContent = '导出中… 当前: '+(s.cur||''); }
   else if(s.done && s.error){ st.textContent = '出错: ' + s.error; }
   else if(s.done){ st.textContent = '结束 · 成功 '+s.ok+' / 失败 '+s.fail+etcInfo+(s.out_dir?(' · 目录: '+s.out_dir):''); }
