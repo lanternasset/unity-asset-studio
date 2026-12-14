@@ -4,6 +4,35 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.16] — 2026-12-14 · beta
+
+**合并功能把成品做得不如合并之前。这一版修掉三个根因，不是调参。**
+
+### Fixed — scene_3.glb 打不开（`Invalid typed array length: 9216`）
+- `_scene_glb` 里 `pos_all` / `nrm_all` 无条件按顶点累加，`uv_all` 只在「这件有 UV」时才累加。
+- 一批分件里只要掺一个没 UV 的件，它后面所有带 UV 的件整体前移：accessor 声明 `count: 400`，bufferView 只剩 1600 字节（要 3200），three.js 直接抛异常黑屏。
+- `scene_1`(17 件) / `scene_2`(22 件) 恰好 UV 情况一致所以没炸，`scene_3`(206 件) 一混就废。
+- 改成无 UV 也往 UV 表补 `(0, 0)` 占位，三张顶点表严格同下标；`TEXCOORD_0` 仍只在真有三 UV 时挂。
+- 复现：300 顶点带 UV + 200 顶点无 UV + 400 顶点带 UV → 修复前 `_check_glb` 报 `accessor 8 越界: 要 3200 字节, bufferView 只剩 1600`，修复后 0 越界且 C 的 UV 仍是自己的 `(0.5, 0.5)`。
+
+### Fixed — 48~64 MB 纹理被当成音频
+- `LIB_AUD_EXT` 里混着 `.bin`，于是未转换归档的 `FlowMapTexture_46.bin`(48 MB)、`FluidsPrebakedTexture_41.bin`(64 MB)、`ShorelinePos_48.bin` 全进了素材库音频页，整屏「不可播」把真 wav 挤下去。
+- 去掉 `.bin`。音频能不能播只看真解码产物（wav/ogg/fsb），`.bin` 属于「未转换」目录，不再进分类。
+
+### Added — 合并不合格自动降级
+- 合并是我们自己拼的 GLB，没有上游兜底。写盘前先跑 `_check_glb`，结构不合格就日志写明原因并把这批分件降级成独立 GLB，不再让用户拿到打不开的文件。
+
+### Fixed — 灰模根因：UnityPy 不认裸 `.resS`
+- `get_resource_data` 用 `env.get_cab(basename)` 找流数据，而 `UnityPy.load()` 只登记它能识别的序列化文件/bundle，裸 `.resS` 被跳过，永远 `FileNotFoundError`。
+- 加载后扫 stage 目录，凡 `.resS`/`.resource` 且不在 `cabs` 里的，按小写 basename 补注册（`_register_ress`），幂等。
+- 「缺流数据」日志改成分开报 `磁盘=<bool> cab=<bool>`，避免再把「bundle 虚拟路径不存在」误判成「文件没解出来」。
+
+### Added — 自检两项
+- 「流数据注册」：注册数、key 规则、不碰 `data.unity3d`、二次调用幂等、注册后能按 offset 读出字节。
+- 「合并顶点对齐」：有UV/无UV/有UV 三分件混合，断言 0 越界且 UV 顶点数与归属分件一致。
+
+自检 26 → 28 项，x86 `PASS=25 FAIL=0 SKIP=3`。
+
 ## [1.2.0-beta.15] — 2026-12-14 · beta
 
 **修 beta.14 的致命回归。beta.14 跑完会抛 `TypeError: not all arguments converted during string formatting`。**

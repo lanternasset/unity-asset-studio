@@ -675,6 +675,72 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "格式化参数", repr(e)[:200])
 
+    # 8.14 流数据补注册(beta.16): 灰模根因 —— UnityPy 不认裸 .resS
+    try:
+        _st = os.path.join(_TMP, "ress")
+        os.makedirs(_st, exist_ok=True)
+        with open(os.path.join(_st, "globalgamemanagers.assets.resS"), "wb") as _f:
+            _f.write(b"\x00" * 4096)
+        with open(os.path.join(_st, "data.unity3d"), "wb") as _f:
+            _f.write(b"x" * 16)
+        class _E14:
+            pass
+        _e14 = _E14()
+        _e14.cabs = {}
+        assert U._register_ress(_e14, _st) == 1, "应注册 1 个"
+        _k = "globalgamemanagers.assets.ress"
+        assert _k in _e14.cabs, "key 不符合 simplify_name 规则: %r" % (list(_e14.cabs),)
+        assert "data.unity3d" not in _e14.cabs, "非流数据文件也被注册了"
+        assert U._register_ress(_e14, _st) == 0, "二次调用没去重"
+        _e14.cabs[_k].Position = 0
+        assert _e14.cabs[_k].read_bytes(8) == b"\x00" * 8, "注册进去读不出字节"
+        say("PASS", "流数据注册", "裸 .resS 按小写 basename 补进 cabs · 幂等 · 能按 offset 读出字节")
+    except AssertionError as e:
+        say("FAIL", "流数据注册", str(e))
+    except Exception as e:
+        say("FAIL", "流数据注册", repr(e)[:200])
+
+    # 8.15 合并 GLB 的顶点表对齐(beta.16): scene_3 打不开的直接原因
+    # _scene_glb 里 uv_all 曾经只在"这件有 UV"时才 extend, pos_all 却无条件 extend。
+    # 一批里掺了 1 个没 UV 的件, 它后面所有带 UV 的件整体前移, accessor 声明
+    # count 大于 bufferView 实际长度 -> three.js 抛 Invalid typed array length。
+    try:
+        def _mk_obj(n, uv):
+            _L = ["v %d 0 0" % i for i in range(n)]
+            if uv:
+                _L += ["vt 0.5 0.5"] * n
+            _L.append("f " + " ".join(("%d/%d" % (j, j)) if uv else ("%d" % j)
+                                      for j in range(1, n + 1)))
+            return "\n".join(_L)
+        _items = [(_mk_obj(300, True), None, None, "A"),
+                  (_mk_obj(200, False), None, None, "B"),
+                  (_mk_obj(400, True), None, None, "C")]
+        _g = U._scene_glb(_items, "uvt")
+        assert _g, "三分件没产出 GLB"
+        _okc, _wc = U._check_glb(_g, len(_g))
+        assert _okc, "结构校验没过: %s" % (_wc,)
+        import struct as _S
+        import json as _J
+        _jl = _S.unpack("<I", _g[12:16])[0]
+        _gj = _J.loads(_g[20:20 + _jl])
+        _vp = _gj["bufferViews"]
+        _bad_n = 0
+        for _a in _gj["accessors"]:
+            _cs = {5126: 4, 5125: 4, 5123: 2}[_a["componentType"]]
+            _nc = {"VEC3": 3, "VEC2": 2, "SCALAR": 1}[_a["type"]]
+            if _a["count"] * _cs * _nc > _vp[_a["bufferView"]]["byteLength"]:
+                _bad_n += 1
+        assert _bad_n == 0, "%d 个 accessor 越界" % _bad_n
+        # C 的 UV 必须还是它自己的 (0.5,0.5), 不能被前移读成 A 的数据
+        _uva = [a for a in _gj["accessors"] if a["type"] == "VEC2"]
+        assert len(_uva) == 2, "带 UV 的分件数不对: %d" % len(_uva)
+        assert _uva[-1]["count"] == 400, "C 的 UV 顶点数 %d != 400" % _uva[-1]["count"]
+        say("PASS", "合并顶点对齐", "有UV/无UV/有UV 三分件混合 · 0 越界 · 无UV补0占位不断链")
+    except AssertionError as e:
+        say("FAIL", "合并顶点对齐", str(e))
+    except Exception as e:
+        say("FAIL", "合并顶点对齐", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:

@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.15"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.16"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -84,7 +84,9 @@ VIDEO_IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 PROJECTS_FILE = os.path.join(os.path.expanduser("~"), ".unity_projects.json")
 SAFE_ROOT = ROOT_OUT.rstrip("/") + "/"
 LIB_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
-LIB_AUD_EXT = (".ogg", ".wav", ".mp3", ".m4a", ".aac", ".flac", ".opus", ".fsb", ".bin")
+LIB_AUD_EXT = (".ogg", ".wav", ".mp3", ".m4a", ".aac", ".flac", ".opus", ".fsb")
+# 注意: 不要把 ".bin" 塞进来。纹理解不出时原样归档的 FlowMap/Shoreline 动辄 48~64MB,
+# 一旦算音频就会被素材库音频页整屏刷成"不可播", 把真正的 wav 全挤下去。
 LIB_VID_EXT = (".mp4", ".webm", ".m4v", ".mov")
 LIB_MODEL_EXT = (".glb", ".gltf", ".obj", ".fbx")
 LIB_MIME = {
@@ -4541,6 +4543,21 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
             except BaseException as e:
                 _log("Unity 数据解析失败(可能不是 Unity 包或数据损坏): " + str(e))
                 env = UnityPy.Environment()
+            try:
+                _nr = _register_ress(env, stage)
+                if _nr:
+                    _log("流数据补注册 %d 个 .resS/.resource(UnityPy 默认不认裸数据流)" % _nr)
+                else:
+                    _log("未发现可补注册的 .resS/.resource")
+            except Exception:
+                pass
+            try:
+                _tmp_names = sorted(os.listdir(stage))
+                _log("临时目录 %d 个文件: %s%s"
+                     % (len(_tmp_names), ", ".join(_tmp_names[:6]),
+                        "" if len(_tmp_names) <= 6 else " …"))
+            except Exception:
+                pass
         elif _boot_unitypy() and (do_tex or do_sprite or do_audio):
             _log("未发现 Unity 序列化文件, 跳过引擎内导出")
 
@@ -5202,7 +5219,9 @@ def _write_report(src, out, t0, label="Unity"):
     _log("报告: report.json + 文件清单.txt (%d 个文件, %.1f MB)"
          % (len(files), total_bytes / 1048576.0))
     if bad:
-        _log("体检: %d/%d 个产物头部不对, 例: %s" % (len(bad), checked, bad[0]["rel"]))
+        _log("体检: %d/%d 个产物结构不对" % (len(bad), checked))
+        for _b in bad[:3]:
+            _log("  ✗ %s · %s" % (_b.get("rel", "?"), _b.get("why", "") or "未知"))
     elif checked:
         _log("体检: %d 个产物头部全部正常" % checked)
     return rep
@@ -5214,6 +5233,41 @@ def _done_line(n_ok, n_aok, n_fail, n_afail, n_skip, secs):
     % 格式化把多出来的耗时当垃圾, 直接 TypeError 把整轮导出打断。"""
     return ("完成: 成功 %d(音频 %d), 失败 %d(音频 %d), 跳过 %d(产物已存在/内容为空),"
             " 总耗时 %.1fs" % (n_ok, n_aok, n_fail, n_afail, n_skip, secs))
+
+
+def _register_ress(env, stage):
+    """UnityPy.load 只把能认成序列化文件 / bundle 的文件注册进 environment.cabs,
+    裸的 .resS 数据流会被直接跳过。于是 Texture2D.m_StreamData 去找 cab 永远
+    FileNotFoundError, 所有流数据型贴图都解不出来 —— 真机上表现就是全灰模。
+
+    这里按文件名补注册一遍, key 用 UnityPy 自己的 simplify_name 规则(小写 basename),
+    它内部 get_cab() 就是这么查的, 所以补完就能命中。"""
+    cabs = getattr(env, "cabs", None)
+    if not isinstance(cabs, dict):
+        return 0
+    n = 0
+    try:
+        names = sorted(os.listdir(stage))
+    except Exception:
+        return 0
+    for fn in names:
+        low = fn.lower()
+        if not (low.endswith(".ress") or low.endswith(".resource")):
+            continue
+        if low in cabs:
+            continue
+        try:
+            from UnityPy.streams import EndianBinaryReader as _EBR
+            cabs[low] = _EBR(os.path.join(stage, fn))
+            n += 1
+        except Exception:
+            pass
+    try:
+        setattr(env, "_ual_ress", n)
+        setattr(env, "_ual_stage", stage)
+    except Exception:
+        pass
+    return n
 
 
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
@@ -5613,13 +5667,21 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             if _sd_n < 5:
                                 _sd = getattr(data, "m_StreamData", None)
                                 _sp = str(getattr(_sd, "path", "") or "")
-                                _d = os.path.dirname(str(getattr(o.assets_file, "path", "") or ""))
-                                _hit = bool(_sp) and os.path.exists(
-                                    os.path.join(_d, os.path.basename(_sp)))
-                                _log("缺流数据#%d: %s path=%r off=%s size=%s 目录命中=%s"
+                                _base = os.path.basename(str(_sp).replace("\\", "/"))
+                                _stage = ""
+                                try:
+                                    _stage = getattr(o.assets_file.environment, "_ual_stage", "") or ""
+                                except Exception:
+                                    _stage = ""
+                                _disk = bool(_stage) and os.path.exists(os.path.join(_stage, _base))
+                                try:
+                                    _cab = o.assets_file.environment.get_cab(_base) is not None
+                                except Exception:
+                                    _cab = False
+                                _log("缺流数据#%d: %s path=%r off=%s size=%s 磁盘=%s cab=%s"
                                      % (_sd_n + 1, getattr(data, "m_Name", ""), _sp,
                                         getattr(_sd, "offset", -1),
-                                        getattr(_sd, "size", -1), _hit))
+                                        getattr(_sd, "size", -1), _disk, _cab))
                         continue
                     nm = _safe_name(getattr(data, "m_Name", ""))
                     png = os.path.join(dirs[t], "%s_%s.png" % (nm, o.path_id))
@@ -5678,6 +5740,15 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                     except BaseException as e:
                         _log("合并失败 %s: %r" % (_rnm, e))
                         blob = None
+                    if blob:
+                        # 合并是我们自己拼的 GLB, 不像 UnityPy 的 OBJ 有上游兜底。
+                        # 结构一旦不对(accessor 越界之类), three.js 只会甩一句
+                        # "Invalid typed array length" 黑屏, 用户连哪儿坏了都不知道。
+                        # 所以写盘前先验一遍, 不合格就降级成逐件独立 GLB。
+                        _okc, _wc = _check_glb(blob, len(blob))
+                        if not _okc:
+                            _log("合并产物结构不合格(%s) · %s 已降级为逐件 GLB" % (_wc, _rnm))
+                            blob = None
                     if not blob:
                         # 合不了就退回去逐个写, 别让用户一个文件都拿不到
                         for _t, _p, _m, _l in citems:
@@ -5697,6 +5768,9 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                              % (_fn, len(citems), len(blob) / 1048576.0))
                     except BaseException as e:
                         _log("合并写盘失败 %s: %r" % (_fn, e))
+        _n_tex_ok = sum(1 for _g in _mesh_groups.values() for _it in _g if _it[1])
+        _log("实际挂上贴图的网格 %d 个 / 合并分件 %d 个"
+             % (_n_tex_ok, sum(len(_g) for _g in _mesh_groups.values())))
         if _tex_miss or _by_orphan[0]:
             _log("贴图未关联 %d 个(按名字猜中 %d 个) 另有无 renderer 的孤立 Mesh %d 个(本无材质)"
                  % (len(_tex_miss), _by_name_hit[0], _by_orphan[0]))
@@ -7028,6 +7102,12 @@ def _scene_glb(items, name="scene", limit_verts=160000):
                     if has_uv:
                         uv = uvs[ti] if 0 <= ti < len(uvs) else (0.0, 0.0)
                         tlist.append((uv[0], 1.0 - uv[1]))
+                    else:
+                        # 必须占位: uv_all 是按 pos_all 的顶点下标对齐的。
+                        # 少一个没 UV 的分件, 后面所有带 UV 的分件就整体错位 +
+                        # accessor 声明 count 比 bufferView 实际长度大, three.js
+                        # 直接抛 "Invalid typed array length" —— scene_3 就是这么废的。
+                        tlist.append((0.0, 0.0))
                 idx.append(j)
         if not vlist:
             continue
@@ -7056,7 +7136,7 @@ def _scene_glb(items, name="scene", limit_verts=160000):
             ln = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) or 1.0
             nlist.append((q[0] / ln, q[1] / ln, q[2] / ln))
         pos_all.extend(vlist)
-        uv_all.extend(tlist)
+        uv_all.extend(tlist)   # tlist 恒等于 len(vlist), 保证三张表顶点下标一致
         nrm_all.extend(nlist)
         idx_start = len(idx_all)
         idx_all.extend(tri)   # 本件内部索引, 各件独立 bufferView 不用加 base
