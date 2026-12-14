@@ -19,7 +19,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.20"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.21"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -132,6 +132,67 @@ def _patch_fmod():
         sys.modules["fmod_toolkit"] = m
 _patch_fmod()
 
+
+# ---- astc_encoder 空壳补丁: 必须在 import UnityPy 之前 ----
+# UnityPy/export/Texture2DConverter.py 第 9 行是硬 import astc_encoder, 而
+# astc_encoder/encoder.py 第 6 行是 from archspec.cpu import host —— archspec
+# 不在内置运行时里, 于是 TexturE2DConverter 整个模块 import 失败,
+# parse_image_data(解码) 也跟着一起废掉, 所有贴图静默落到自带 fallback。
+# 而解码根本不需要 astc_encoder(那是"编码/压缩"用的), 给个空壳把链路接上。
+def _patch_astc():
+    """尽力让 astc_encoder 真库可导入, 实在不行塞空壳。返回是否真库。
+
+    真机踩过的坑: astc_encoder/encoder.py 第 6 行 from archspec.cpu import host,
+    而内置运行时里没有 archspec, 于是 astc_encoder 导入失败 -> UnityPy 的
+    Texture2DConverter 整个模块导入失败 -> parse_image_data 全废 -> 所有贴图
+    静默退到自带 fallback。archspec 只用来挑 SIMD 变体, 塞个最小替身就能让它
+    走到 _encoder_none(包里本来就有), ASTC 解码也就活了。
+    """
+    def _real():
+        try:
+            import astc_encoder as _a
+            return getattr(_a, "__version__", "") != "0.0.0-stub"
+        except BaseException:
+            return False
+
+    if "astc_encoder" in sys.modules:
+        return getattr(sys.modules["astc_encoder"], "__version__", "") != "0.0.0-stub"
+    if _real():
+        return True
+
+    if not sys.modules.get("archspec"):
+        try:
+            import archspec.cpu  # noqa: F401
+        except BaseException:
+            _p = types.ModuleType("archspec")
+            _p.__path__ = []
+            _c = types.ModuleType("archspec.cpu")
+            _h = types.SimpleNamespace(family=types.SimpleNamespace(name="generic"),
+                                       features=set())
+            _c.host = lambda: _h
+            _p.cpu = _c
+            sys.modules["archspec"] = _p
+            sys.modules["archspec.cpu"] = _c
+    for _n in [k for k in list(sys.modules) if k.startswith("astc_encoder")]:
+        del sys.modules[_n]
+    if _real():
+        return True
+
+    # 连 _encoder_none.so 都起不来(dlopen 失败之类): 空壳保底。
+    # 代价只是 ASTC 压缩不可用; 解码会落到自带解码器, 未压缩格式照常。
+    _m = types.ModuleType("astc_encoder")
+    _m.__version__ = "0.0.0-stub"
+    for _k in ("ASTCConfig", "ASTCContext", "ASTCImage", "ASTCSwizzle",
+               "ASTCError", "ASTCProfile", "ASTCType", "ASTCConfigFlags",
+               "ASTCSwizzleComponentSelector"):
+        setattr(_m, _k, None)
+    _m.compute_error_metrics = lambda *a, **k: (0, 0)
+    sys.modules["astc_encoder"] = _m
+    return False
+
+
+ASTC_REAL = _patch_astc()
+
 # UnityPy 是启动期最重的一步(带十几个 C 扩展), 放到后台线程预热:
 # HTTP 端口先起来, 界面 0.3s 内就能连上, 不用干等 3~10s。
 UNITYPY_OK = None          # None=尚未加载 / True / False
@@ -151,6 +212,15 @@ def _boot_unitypy():
         _UPY_REAL.update({"UnityPy": _u, "get_resource_data": _g, "TextureFormat": _t})
         UNITYPY_OK = True
         UNITYPY_ERR = ""
+        # 贴图解码器探活: 官方 parse_image_data 若 import 失败, 全部贴图只能走自带
+        # fallback。以前这一步静默, 真机上整条链坏了也看不出来, 所以启动就打一行。
+        try:
+            from UnityPy.export.Texture2DConverter import parse_image_data as _tp  # noqa: F401
+            _log("贴图解码器: UnityPy 官方就绪%s"
+                 % ("" if ASTC_REAL else " · astc_encoder 走空壳(只影响 ASTC 压缩, 不影响解码)"))
+        except BaseException as _te:
+            _log("贴图解码器: 官方不可用(%s: %s) · 全部贴图走自带 fallback"
+                 % (type(_te).__name__, str(_te)[:100]))
         return True
     except BaseException as _upy_err:  # 软依赖: 缺库也要能起服务, 只是 Unity 相关流程不可用
         UNITYPY_OK = False
@@ -1180,7 +1250,7 @@ def _godot_etc(data, w, h):
     return None, None, 0
 
 
-def _unity_tex_fallback(t, raw_bytes=None):
+def _unity_tex_fallback_impl(t, raw_bytes=None):
     """UnityPy 的 .image 解不出时, 用自带解码器兜底(ETC/ETC2/EAC、ASTC、PVRTC)。
     raw_bytes 给了就用它, 不再去读 t.image_data —— 流式贴图那个字段是空的,
     而调用方手里往往已经有真字节了。返回 (PIL 图, 描述); 解不了返回 (None, None)。"""
@@ -1290,6 +1360,26 @@ def _unity_tex_fallback(t, raw_bytes=None):
         return (None, None)
 
 
+
+
+
+_TP_FLIP = getattr(getattr(Image, "Transpose", Image), "FLIP_TOP_BOTTOM", None)
+
+
+def _unity_tex_fallback(t, raw_bytes=None):
+    """对外入口。所有分支出来的图都按 Unity 纹理约定上下翻转一次。
+
+    Unity 的 Texture2D 像素第一行是**底部**, PIL 的 frombytes 认为第一行是顶部,
+    所以不翻就是整张图上下颠倒。官方 parse_image_data 末尾也是这么翻的 ——
+    两边语义必须一致, 否则同一个字节流走哪条路出来的朝向不一样。
+    """
+    im, lbl = _unity_tex_fallback_impl(t, raw_bytes)
+    if im is not None and _TP_FLIP is not None:
+        try:
+            im = im.transpose(_TP_FLIP)
+        except BaseException:
+            pass
+    return im, lbl
 
 # ============================================================================
 # ASTC / PVRTC 解码器
@@ -7552,12 +7642,20 @@ def _tex_png_bytes(pid, png_index, by_pid, max_side=None):
 
 
 
+# 上一次解码走的哪条路: official=UnityPy 官方解码器 / fallback=自带解码器。
+# 官方那条挂了以前是彻底静默的(except: pass), 结果 251 张贴图全灭却零日志。
+DEC_SRC = {"src": "", "err": "", "label": ""}
+
+
 def _decode_with_raw(data, raw):
     """拿外部给的原始像素字节解码。返回 PIL 图或 None。
 
     先走 UnityPy 官方 parse_image_data(它有完整的 CONV_TABLE 与 flip),
     它不认的格式再走自带解码器(_unity_tex_fallback 的 raw_bytes 入口)。
     这样调用方永远不需要写回 data.image_data。
+
+    官方导入失败(例如 astc_encoder->archspec 缺依赖)会把原因记进 DEC_SRC["err"],
+    不再无声无息地退到 fallback —— 那是之前"贴图 0 张"查不出来的直接原因。
     """
     try:
         from UnityPy.export.Texture2DConverter import parse_image_data as _pid
@@ -7569,11 +7667,14 @@ def _decode_with_raw(data, raw):
                   int(getattr(data, "m_TextureFormat", -1)),
                   _ver, _plat, getattr(data, "m_PlatformBlob", None), True)
         if im is not None:
+            DEC_SRC["src"] = "official"; DEC_SRC["err"] = ""; DEC_SRC["label"] = ""
             return im
-    except Exception:
-        pass
-    im, _lbl = _unity_tex_fallback(data, raw_bytes=raw)
-    return im
+        DEC_SRC["err"] = "官方解码器返回 None"
+    except Exception as _e:
+        DEC_SRC["err"] = "%s: %s" % (type(_e).__name__, str(_e)[:120])
+    _im, _lbl = _unity_tex_fallback(data, raw_bytes=raw)
+    DEC_SRC["src"] = "fallback"; DEC_SRC["label"] = _lbl or ""
+    return _im
 
 
 def _img_diag(data, exc):
@@ -7612,10 +7713,13 @@ def _img_diag(data, exc):
         verdict = "内联 %dB, RGBA32 要 %dB, 差 %d" % (inline, npx * 4, npx * 4 - inline)
     else:
         verdict = "无内联字节(纯流式)"
+    _src = DEC_SRC.get("src") or "-"
+    _e2 = DEC_SRC.get("err") or ""
     return ("%s · %dx%d fmt=%s(%s) · 内联=%dB complete=%s mip=%s · "
-            "stream=%r off=%s size=%s · %s: %s · 判定: %s"
+            "stream=%r off=%s size=%s · %s: %s · 判定: %s · 解码路=%s%s"
             % (getattr(data, "m_Name", ""), w, h, fmt, lbl, inline, comp, mip,
-               sp, soff, ssz, type(exc).__name__, str(exc)[:70], verdict))
+               sp, soff, ssz, type(exc).__name__, str(exc)[:70], verdict,
+               _src, ("(%s)" % _e2) if _e2 else ""))
 
 
 # ===================== 流数据兜底(Texture2D.m_StreamData) =====================

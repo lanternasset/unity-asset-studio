@@ -4,6 +4,41 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.21] - 2026-12-15
+
+### 修掉一个从第一天就在的打包错误：内置运行时缺 archspec
+
+真机 46/47 项里唯一 FAIL 的是「流式贴图直解」，报"花图"。查下来根因不在解码逻辑：
+
+```
+UnityPy/export/Texture2DConverter.py:9   import astc_encoder
+astc_encoder/__init__.py:19              from .encoder import ...
+astc_encoder/encoder.py:6                from archspec.cpu import host
+→ ModuleNotFoundError: No module named 'archspec'
+```
+
+`archspec` 是 `astc_encoder` 的硬依赖，但打包时没进 `runtime.zip`。于是
+`Texture2DConverter` 整个模块导入失败，`parse_image_data` 一起废掉，所有贴图
+静默退到自带 fallback —— 而那条路不翻转，出来的每张图都是上下颠倒的。
+`data.image` 走的正是这条路，失败后被 `except Exception: im = None` 吞掉，
+外面只能看到「磁盘 PNG 0 张」。**这比流数据取不到更早、更致命。**
+
+- 补 `archspec 0.2.9`（89 KB，纯 Python，无 .so）进内置运行时
+- `_patch_astc()` 三层兜底：真库 → 塞最小 `archspec` 替身让它走包内 `_encoder_none` → 空壳
+- `_unity_tex_fallback` 统一翻转：所有分支出来都按 Unity 约定上下翻一次，
+  与官方 `parse_image_data` 语义对齐，避免"走哪条路决定图正不正"
+- `_decode_with_raw` 记录 `DEC_SRC`（src / err / label），官方路径失败不再静默
+- `_img_diag` 末尾追加「解码路=official|fallback(异常)」
+- 启动时打一行「贴图解码器: UnityPy 官方就绪 / 不可用(原因)」
+- 自检 46 → **47 项**，新增「贴图解链」：RGBA32/ETC2/ASTC 三路真解码，
+  缺任何一路当场 FAIL，杜绝再次假绿
+
+### 已知未处理
+
+- 未转换纹理的总体积上限仍未做
+- 加载 28.9 s / 内存峰值 2.5 GB 未动
+- 贴图朝向是否正确，等真包出图后再对照
+
 ## [1.2.0-beta.20] - 2026-12-15
 
 ### 修：拿到流数据字节之后的那一步(贴图 0 张的真正断点)

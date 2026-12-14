@@ -113,7 +113,7 @@ PLAN = [
     ("HTTP 路由", 0.80), ("并发 API", 0.40), ("APK 直解链路", 0.25),
     ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
     ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
-    ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05),
+    ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05), ("贴图解链", 0.05),
 ]
 
 _T_START = time.time()
@@ -1326,9 +1326,36 @@ if _BACKEND:
             say("PASS", "流式贴图直解",
                 "取字节 -> 直接解码 -> 像素逐字节一致 · 不写回对象 · 4 组断言")
         except AssertionError as e:
-            say("FAIL", "流式贴图直解", str(e))
+            _ds = getattr(U, "DEC_SRC", {}) or {}
+            say("FAIL", "流式贴图直解", "%s · 解码路=%s%s"
+                % (e, _ds.get("src") or "-",
+                   (" (%s)" % _ds["err"]) if _ds.get("err") else ""))
         except Exception as e:
             say("FAIL", "流式贴图直解", repr(e)[:200])
+
+        # 9.14 贴图解链: 真跑三条解码路, 缺哪条当场喊出来。
+        # 真机踩过: astc_encoder -> archspec.cpu 缺依赖, 整个 Texture2DConverter
+        # import 失败, 所有贴图静默退到自带 fallback, 而当时 43 项自检全绿。
+        try:
+            from UnityPy.export.Texture2DConverter import parse_image_data as _pid14
+            _W14 = _H14 = 16
+            _blk14 = (_W14 // 4) * (_H14 // 4) * 16
+            _im14 = _pid14(bytes(bytearray((i * 13) & 0xFF for i in range(_W14 * _H14 * 4))),
+                           _W14, _H14, 4, (0, 0, 0, 0), 0, None, True)
+            assert _im14.size == (_W14, _H14) and _im14.mode == "RGBA", "RGBA32 没解出"
+            _im14b = _pid14(bytes(bytearray((i * 11) & 0xFF for i in range(_blk14))),
+                            _W14, _H14, 47, (0, 0, 0, 0), 0, None, True)
+            assert _im14b.size == (_W14, _H14), "ETC2 没解出(纹理扩展缺失?)"
+            _im14c = _pid14(bytes(bytearray((i * 5) & 0xFF for i in range(_blk14))),
+                            _W14, _H14, 48, (0, 0, 0, 0), 0, None, True)
+            assert _im14c.size == (_W14, _H14), "ASTC 没解出(纹理扩展缺失?)"
+            say("PASS", "贴图解链",
+                "RGBA32/ETC2/ASTC 三路真解 · astc_encoder=%s"
+                % ("真库" if getattr(U, "ASTC_REAL", False) else "空壳(不影响解码)"))
+        except AssertionError as e:
+            say("FAIL", "贴图解链", str(e))
+        except Exception as e:
+            say("FAIL", "贴图解链", repr(e)[:200])
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
