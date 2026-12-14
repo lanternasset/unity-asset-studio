@@ -14,16 +14,12 @@ Unity 素材导出工具后端 v0.6-test
 import os, sys, types, re, io, gc, json, time, shutil, subprocess, threading, traceback, tempfile, zipfile
 import struct, math, pickle, zlib, plistlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-try:
-    from http.server import ThreadingHTTPServer as HTTPServer   # 多线程: 单个挂住的连接不会堵死整条队列
-except ImportError:
-    from http.server import HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer   # 多线程: 一个挂住的连接不堵队列
 from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.16"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.17"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -503,6 +499,10 @@ def _apk_extract(pairs, dest):
         for zf in cache.values():
             try: zf.close()
             except Exception: pass
+    if dup:
+        # Unity 只给文件名(buf 里没有目录), 所以同名只能留第一个。
+        # 但必须说出来 —— 万一被丢的那个才是真用的, 贴图会静默变灰。
+        _log("同名外部资源 %d 个已跳过(只保留第一个): 贴图若仍为空, 优先怀疑这里" % dup)
     return dest
 
 
@@ -614,7 +614,6 @@ WROW = tuple(i >> 2 for i in WRITE_ORDER)
 WCOL4 = tuple((i & 3) * 4 for i in WRITE_ORDER)
 RROW = tuple(i >> 2 for i in WRITE_ORDER_REV)
 RCOL4 = tuple((i & 3) * 4 for i in WRITE_ORDER_REV)
-WRITE_ORDER_REV = (15, 11, 7, 3, 14, 10, 6, 2, 13, 9, 5, 1, 12, 8, 4, 0)
 
 _T = ((2, 8), (5, 17), (9, 29), (13, 42), (18, 60), (24, 80), (33, 106), (47, 183))
 _MODS = []
@@ -3999,6 +3998,58 @@ _native_load()
 
 
 # ---- 未转换素材归档(分级支持 L2): 解不了的原样留下 + 给出转译命令 ----
+# Unity 的 TextureFormat 枚举(常用部分)。归档目录名要给得出人话 —— 真机上那堆
+# "Unity_fmt47" 谁都看不懂, 而 UNSUP_TOOLS 是按 "ETC2"/"ASTC" 这种名字查工具的。
+UNITY_TEX_FMT = {
+    1: "Alpha8", 2: "ARGB4444", 3: "RGB24", 4: "RGBA32", 5: "ARGB32",
+    7: "RGB565", 9: "R16", 10: "DXT1", 12: "DXT5", 13: "RGBA4444",
+    14: "BGRA32", 15: "RHalf", 16: "RGHalf", 17: "RGBAHalf", 18: "RFloat",
+    19: "RGFloat", 20: "RGBAFloat", 21: "YUY2", 22: "RGB9e5Float",
+    24: "BC6H", 25: "BC7", 26: "BC4", 27: "BC5",
+    28: "DXT1Crunched", 29: "DXT5Crunched",
+    30: "PVRTC_RGB2", 31: "PVRTC_RGBA2", 32: "PVRTC_RGB4", 33: "PVRTC_RGBA4",
+    34: "ETC_RGB4", 35: "ATC_RGB4", 36: "ATC_RGBA8",
+    41: "EAC_R", 42: "EAC_R_SIGNED", 43: "EAC_RG", 44: "EAC_RG_SIGNED",
+    45: "ETC2_RGB", 46: "ETC2_RGBA1", 47: "ETC2_RGBA8",
+    48: "ASTC_4x4", 49: "ASTC_5x5", 50: "ASTC_6x6", 51: "ASTC_8x8",
+    52: "ASTC_10x10", 53: "ASTC_12x12",
+    54: "ASTC_RGBA_4x4", 55: "ASTC_RGBA_5x5", 56: "ASTC_RGBA_6x6",
+    57: "ASTC_RGBA_8x8", 58: "ASTC_RGBA_10x10", 59: "ASTC_RGBA_12x12",
+    60: "RG16", 61: "R8", 63: "RGBA8", 64: "RG16", 65: "R8",
+    66: "ETC_RGB4Crunched", 67: "ETC2_RGBA8Crunched",
+    68: "ASTC_HDR_4x4", 69: "ASTC_HDR_5x5", 70: "ASTC_HDR_6x6",
+    71: "ASTC_HDR_8x8", 72: "ASTC_HDR_10x10", 73: "ASTC_HDR_12x12",
+}
+# 没被 texdec 吃掉时, 按格式归到"用哪套工具去解"的分组
+_FMT_GROUP = (
+    ("ASTC", ("astc",)),
+    ("ETC2", ("etc2", "etc_", "eac_", "etc1")),
+    ("PVRTC", ("pvrtc",)),
+    ("DXT", ("dxt", "bc1", "bc3", "bc4", "bc5", "bc6", "bc7")),
+    # 浮点要排在"未压缩"前面: RGBAHalf / RFloat 也是逐像素的, 但 Pillow 存不了
+    ("浮点数据", ("half", "float", "rgb9e5", "yuy2")),
+    ("VRAM未压缩", ("rgba32", "rgb24", "argb32", "rgba4444", "rgb565",
+                    "alpha8", "bgra32", "argb4444", "r8", "rg16", "rgba8")),
+)
+
+
+def _unity_fmt_label(fmt):
+    """TextureFormat 数字 -> 归档目录名(同时是 UNSUP_TOOLS 的 key)。"""
+    try:
+        n = int(fmt)
+    except Exception:
+        return "Unity_fmt?"
+    name = UNITY_TEX_FMT.get(n, "")
+    if not name:
+        return "Unity_fmt%d" % n
+    low = name.lower()
+    for group, keys in _FMT_GROUP:
+        for k in keys:
+            if k in low:
+                return group
+    return name
+
+
 UNSUP_ROOT = "未转换"
 UNSUP_MAX_BYTES = 800 * 1024 * 1024
 UNSUP_TOOLS = {
@@ -4022,8 +4073,13 @@ UNSUP_TOOLS = {
     "KTX2": ("Basis Universal in KTX2", "basisu -ktx2 <文件> -unpack"),
     "PKM": ("ETC1 / ETC2 / EAC (PKM 容器)",
             "etcpak -d <文件> out.png\nPVRTexToolCLI -i <文件> -d out.png"),
-    "ASTC": ("ASTC", "astcenc -d <文件> out.png <宽>x<高>"),
     "PVR": ("PVRTC (PVR 容器)", "PVRTexToolCLI -i <文件> -d out.png"),
+    "DXT": ("DXT / BC 压缩块", "texconv -f R8G8B8A8_UNORM -o . <文件>\n"
+                              "或 ImageMagick: magick <文件> out.png"),
+    "浮点数据": ("浮点 / 半浮点 / HDR 像素(法线图、流体掩码、位移图常见)",
+                "Pillow 存不了浮点通道, 需要 numpy 还原后再映射到 0~255:\n"
+                "  np.fromfile(f, np.float16).reshape(h, w, 4)  # 先看宽高再定通道数\n"
+                "  法线图一般 *0.5+0.5 再乘 255; 掩码图直接归一化"),
 }
 
 
@@ -4810,12 +4866,20 @@ def _drop_tex_cache(env):
     return n
 
 
+# 存图耗时必须是模块级的: _save_png_job 跑在线程池里, 它看不到 _worker 的局部
+# T_STAT。之前这里直接写 T_STAT["save"], 每张图都会 NameError -> 落进下面的
+# except -> 图片其实已经写成功了却被记成"存失败"。贴图(.resS)一修好就会暴露。
+_SAVE_MS = {"save": 0.0}
+_SAVE_MS_LOCK = threading.Lock()
+
+
 def _save_png_job(im, png, gate, failbox):
     """线程池任务: 把一张已解码的图写成 PNG。纯 Pillow, 不碰 UnityPy。"""
     try:
         _t = time.time()
         im.save(png, compress_level=PNG_COMPRESS)
-        T_STAT["save"] += time.time() - _t
+        with _SAVE_MS_LOCK:
+            _SAVE_MS["save"] += time.time() - _t
     except BaseException:
         try:
             failbox[0] += 1
@@ -5281,6 +5345,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         _log("性能档位: %s · %s" % (_prof, SPEED_PROFILES.get(_prof, {}).get("note", "")))
     prog = _load_json(_progress_path(out), None) if resume_flag else None
     start = 0
+    unsup_stats = {}          # 解不出的纹理按格式攒统计, 收尾写 未转换/README.txt
     try:
         dirs = {}
         if do_tex:
@@ -5406,7 +5471,9 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             if do_merge:
                 _log("合并模式: 同一个根节点下的分件会合成一个 GLB")
 
-        T_STAT = {"read": 0.0, "decode": 0.0, "save": 0.0}
+        T_STAT = {"read": 0.0, "decode": 0.0}
+        with _SAVE_MS_LOCK:
+            _SAVE_MS["save"] = 0.0
         # PNG 编码 + 写盘放到线程池: Pillow 在 C 层会释放 GIL, 4 线程能实打实省时间
         _SAVE_JOBS = int(os.environ.get("SAVE_JOBS") or _speed_save_jobs or 4)
         _save_pool = ThreadPoolExecutor(max_workers=max(1, _SAVE_JOBS)) if _SAVE_JOBS > 1 else None
@@ -5650,8 +5717,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             pass
                         _nmx = _safe_name(getattr(data, "m_Name", "")) or "tex"
                         if _raw:
-                            _saved = _unsup_put(os.path.dirname(dirs[t]),
-                                                "Unity_fmt%d" % _fmt,
+                            _lbl = _unity_fmt_label(_fmt)
+                            _saved = _unsup_put(os.path.dirname(dirs[t]), _lbl,
                                                 "%s_%s.bin" % (_nmx, o.path_id),
                                                 bytes(_raw))
                             with LOCK:
@@ -5659,6 +5726,20 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                     STATE["unsup"] = STATE.get("unsup", 0) + 1
                                 else:
                                     STATE["skip"] += 1
+                            # Godot 分支一直在攒这份统计, Unity 这边以前只有个计数器,
+                            # 结果未转换/README.txt 只有 Godot 包才有, Unity 包永远空。
+                            _ust = unsup_stats.setdefault(
+                                _lbl, {"n": 0, "w": 0, "skipped": 0,
+                                       "dims": __import__("collections").Counter()})
+                            if _saved:
+                                _ust["n"] += 1
+                                _ust["w"] += len(_raw)
+                            else:
+                                _ust["skipped"] += 1
+                            _uw = int(getattr(data, "m_Width", 0) or 0)
+                            _uh = int(getattr(data, "m_Height", 0) or 0)
+                            if _uw and _uh:
+                                _ust["dims"]["%dx%d" % (_uw, _uh)] += 1
                         else:
                             with LOCK:
                                 STATE["skip"] += 1
@@ -5692,7 +5773,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                         else:
                             _ts = time.time()
                             im.save(png, compress_level=PNG_COMPRESS)
-                            T_STAT["save"] += time.time() - _ts
+                            with _SAVE_MS_LOCK:
+                                _SAVE_MS["save"] += time.time() - _ts
                     with LOCK:
                         STATE["ok"] += 1
             except BaseException:
@@ -5709,7 +5791,19 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         if _save_pool is not None:
             _save_pool.shutdown(wait=True)
         _log("耗时分布: 读对象 %.1fs · 纹理解码 %.1fs · 存PNG %.1fs · 存失败 %d"
-             % (T_STAT["read"], T_STAT["decode"], T_STAT["save"], _save_fail[0]))
+             % (T_STAT["read"], T_STAT["decode"], _SAVE_MS["save"], _save_fail[0]))
+
+        if unsup_stats:
+            try:
+                _unsup_readme(out, unsup_stats)
+            except BaseException:
+                pass
+            _u_tot = sum(v["n"] for v in unsup_stats.values())
+            _u_mb = sum(v["w"] for v in unsup_stats.values()) / 1048576.0
+            _log("未转换纹理 %d 个 · %.1f MB · 分 %d 类(详见 未转换/README.txt) · %s"
+                 % (_u_tot, _u_mb, len(unsup_stats),
+                    ", ".join("%s %d" % (k, v["n"]) for k, v in
+                              sorted(unsup_stats.items(), key=lambda x: -x[1]["n"])[:4])))
 
         # —— 合并分件: 每个根节点一个 GLB ——
         if do_mesh and _mesh_groups:
@@ -6032,7 +6126,8 @@ def _rpg_scan_key(src: str, manual: str):
                     if k:
                         return bytes.fromhex(k), "JSON:" + n
                 elif low.endswith(".js"):
-                    txt = open(full, "r", encoding="utf-8", errors="ignore").read()
+                    with open(full, "r", encoding="utf-8", errors="ignore") as _fh:
+                        txt = _fh.read()
                     m = _RPG_KEY_RE.search(txt)
                     if m:
                         return bytes.fromhex(m.group(1)), "JS:" + n
@@ -7420,14 +7515,21 @@ def _obj_faces(txt):
                     vi = len(pos) + vi
                 else:
                     vi -= 1
+                # OBJ 索引是 1-based; 写成 0(或空)表示这条边没有 vt/vn。
+                # 减 1 之后必须留 -1 表示"没有", 否则会被当成第 0 条 UV/法线,
+                # 混着有/无 vn 的 OBJ 会把错法线焊到顶点上。
                 if ti < 0:
                     ti = len(uvs) + ti
                 elif ti > 0:
                     ti -= 1
+                else:
+                    ti = -1
                 if ni < 0:
                     ni = len(nrm) + ni
                 elif ni > 0:
                     ni -= 1
+                else:
+                    ni = -1
                 corners.append((vi, ti, ni))
             if len(corners) >= 3:
                 faces.append(corners)

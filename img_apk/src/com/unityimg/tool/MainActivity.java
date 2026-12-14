@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r37";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r38";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -546,7 +546,7 @@ public class MainActivity extends Activity {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, "未找到 Termux, 请先安装 Termux", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L("未找到 Termux, 请先安装 Termux", "Termux not found. Please install Termux first."), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -569,7 +569,7 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(i, multi ? REQ_IMG : REQ_AUDIO);
         } catch (Exception e) {
-            Toast.makeText(this, "无可用文件管理器", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L("无可用文件管理器", "No file manager available"), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -584,7 +584,7 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(i, REQ_APK);
         } catch (Exception e) {
-            Toast.makeText(this, "无可用文件管理器", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L("无可用文件管理器", "No file manager available"), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -652,6 +652,18 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         return null;
+    }
+
+    /** 壳自己的提示文案也要跟界面语言走, 否则英文界面弹中文 Toast。 */
+    private String L(String zh, String en) {
+        try {
+            String v = getSharedPreferences("ual", MODE_PRIVATE).getString("lang", "");
+            if (v != null && v.length() > 0) return "en".equals(v) ? en : zh;
+            String sys = getResources().getConfiguration().getLocales().get(0).getLanguage();
+            return "zh".equals(sys) ? zh : en;
+        } catch (Exception e) {
+            return zh;
+        }
     }
 
     private void toast(final String msg) {
@@ -927,9 +939,9 @@ public class MainActivity extends Activity {
                     try {
                         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                         cm.setPrimaryClip(ClipData.newPlainText("cmd", txt));
-                        Toast.makeText(MainActivity.this, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, L("已复制到剪贴板", "Copied to clipboard"), Toast.LENGTH_SHORT).show();
                     } catch (Exception e) {
-                        Toast.makeText(MainActivity.this, "复制失败，请手动输入", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, L("复制失败，请手动输入", "Copy failed. Please type it manually."), Toast.LENGTH_SHORT).show();
                     }
                 }
             });
@@ -1111,7 +1123,7 @@ public class MainActivity extends Activity {
             long now = System.currentTimeMillis();
             if (now - lastBack < 2000) { finish(); return true; }
             lastBack = now;
-            Toast.makeText(this, "再按一次退出", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L("再按一次退出", "Press back again to exit"), Toast.LENGTH_SHORT).show();
             return true;
         }
         return super.onKeyDown(keyCode, event);

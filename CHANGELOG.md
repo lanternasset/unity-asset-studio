@@ -4,6 +4,41 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.17] — 2026-12-14 · beta
+
+**全量体检。把源码从头扫了一遍（pyflakes + AST 结构扫描 + 关键路径逐行读），修掉 9 处问题，其中 1 处是本版自己埋的连环雷。**
+
+### Fixed — 存图线程池每张图都误报失败（最要紧）
+- `_save_png_job` 跑在线程池里，却写 `T_STAT["save"]` —— 而 `T_STAT` 是 `_worker` 的局部变量，线程里必然 `NameError`。
+- `im.save()` 在报错行之前就执行完了，所以 PNG 其实已落盘，却被 `except` 记进 `_save_fail`。
+- 之前没暴露，是因为 `.resS` 解不出、图片一张都没走到存盘。beta.16 修好流数据后，这里会立刻变成「几千张全部存失败」。
+- 改成模块级 `_SAVE_MS` + 锁，自检项「存图线程池」真跑一次写盘，断文件存在、失败数 0、耗时入账、信号量归位。反向验证过：改回旧写法立刻 `[FAIL] 图写成功却被记成失败 1 次`。
+
+### Fixed — 未压缩纹理目录名不可读、README 永远空
+- Unity 分支归档名是 `Unity_fmt47` 这种数字，`UNSUP_TOOLS` 按 `ETC2`/`ASTC` 查工具 —— 永远查不到，`未转换/README.txt` 只有 Godot 包才生成。
+- 加 `UNITY_TEX_FMT` 格式表 + `_unity_fmt_label()`：47→ETC2、48→ASTC、17→浮点数据、30→PVRTC、10→DXT、4→VRAM未压缩，未知保留 `Unity_fmtN`。
+- Unity 分支补上 `unsup_stats` 累计（数量/体积/尺寸分布），收尾写 README 并打一行汇总日志。
+
+### Fixed — OBJ 里没写 vt/vn 的位置被当成第 0 条
+- `ti`/`ni` 为 0 表示「这条边没有」，原来原样保留 0，落到 `0 <= ni < len(nrm)` 里就是**合法的第 0 条法线**。
+- 混着有/无 vn 的 OBJ 会把错法线焊到顶点上。改为显式 `-1`。
+
+### Fixed — 同名外部资源被静默丢弃
+- `_apk_extract` 按文件名平铺，同名只留第一个（Unity 的 `m_StreamData` 只给文件名，没有目录可用）。逻辑没错，但之前一声不吭 —— 万一是被丢的那个才真在用，贴图会静默变灰。现在会打一行「同名外部资源 N 个已跳过」。
+
+### Fixed — 前端 `fmtSize` 声明两次
+- 两个实现（`K/M` 与 `KB/MB/GB`），后者覆盖前者，前一个是死代码。删掉旧的那行，全局只剩一个。
+
+### Fixed — 壳的 Toast 在英文界面弹中文
+- 6 条硬编码中文（未找到 Termux / 无可用文件管理器 / 已复制 / 复制失败 / 再按一次退出）。
+- 加 `MainActivity.L(zh, en)`：优先读界面语言设置，没设过就跟系统语言。原来插在内部类里编译不过，已挪到 Activity 本体。
+
+### Cleanup
+- `UNSUP_TOOLS` 重复的 `"ASTC"` 键、`WRITE_ORDER_REV` 重复赋值、`ThreadingHTTPServer` 重复导入与未用别名、RPG 密钥查找的裸 `open()`。
+- pyflakes 从 3 条告警→ 0 条。
+
+自检 28 → 30 项，x86 `PASS=27 FAIL=0 SKIP=3`。
+
 ## [1.2.0-beta.16] — 2026-12-14 · beta
 
 **合并功能把成品做得不如合并之前。这一版修掉三个根因，不是调参。**

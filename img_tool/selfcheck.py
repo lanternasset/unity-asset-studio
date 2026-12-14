@@ -741,6 +741,44 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "合并顶点对齐", repr(e)[:200])
 
+    # 8.16 存图线程池(beta.17): _save_png_job 曾引用 _worker 的局部 T_STAT
+    # 线程里必 NameError -> 图写成功了却被记成"存失败"。贴图一修好就会暴露。
+    try:
+        import threading as _th
+        from PIL import Image as _Im
+        _png = os.path.join(_TMP, "pngjob.png")
+        _im = _Im.new("RGB", (8, 8), (12, 34, 56))
+        _gate = _th.Semaphore(1)
+        _gate.acquire()
+        _fail = [0]
+        U._SAVE_MS["save"] = 0.0
+        U._save_png_job(_im, _png, _gate, _fail)
+        assert _fail[0] == 0, "图写成功却被记成失败 %d 次" % _fail[0]
+        assert os.path.exists(_png) and os.path.getsize(_png) > 0, "PNG 没落盘"
+        assert U._SAVE_MS["save"] > 0, "存图耗时没记上"
+        assert _gate._value == 1, "信号量没释放, 跑批量会卡死"
+        say("PASS", "存图线程池", "真跑一次写盘 · 不误报失败 · 耗时入账 · 信号量归位")
+    except AssertionError as e:
+        say("FAIL", "存图线程池", str(e))
+    except Exception as e:
+        say("FAIL", "存图线程池", repr(e)[:200])
+
+    # 8.17 未转换纹理命名(beta.17): 真机目录名是 Unity_fmt47, 用户看不懂,
+    # UNSUP_TOOLS 也永远查不到对应工具。
+    try:
+        _cases = [(47, "ETC2"), (48, "ASTC"), (17, "浮点数据"), (30, "PVRTC"),
+                  (10, "DXT"), (4, "VRAM未压缩"), (9999, "Unity_fmt9999")]
+        for _n, _want in _cases:
+            _got = U._unity_fmt_label(_n)
+            assert _got == _want, "fmt %s -> %r, 期望 %r" % (_n, _got, _want)
+        for _k in ("ETC2", "ASTC", "PVRTC", "DXT", "浮点数据", "VRAM未压缩"):
+            assert _k in U.UNSUP_TOOLS, "UNSUP_TOOLS 缺分组 %r" % _k
+        say("PASS", "未转换命名", "TextureFormat -> 可读分组 · 7 个样本 · 每组都有转换命令")
+    except AssertionError as e:
+        say("FAIL", "未转换命名", str(e))
+    except Exception as e:
+        say("FAIL", "未转换命名", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:
