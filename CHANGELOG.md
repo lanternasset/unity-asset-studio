@@ -4,6 +4,29 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.9] — 2026-12-14 · beta
+
+Three things the beta.8 model viewer got wrong on real data, plus the merge feature that was missing.
+
+### Grey models — texture now falls back by name
+`Material.m_SavedProperties.m_TexEnvs` is the right path only while the material and the texture live in the same serialized file. Character parts frequently don't: the renderer sits in one bundle, the `Texture2D` in another, so the `path_id` resolves to nothing and the mesh comes out as a grey shape.
+
+The mapping now records `has_mat` per mesh and, when the material chain produces no texture, guesses from the mesh name: `AC_Shoes(Clone)` → `AC_Shoes_D`. Matching requires a shared prefix of at least 4 characters and **excludes** `normal / nrm / bump / mask / spec / metal / rough / height / gloss / emiss / occlusion / ao` — a wrong normal map looks far worse than no texture, so the fallback would rather give up. The name index is built from both the exported `贴图/` filenames and every `Texture2D` still in memory, so it works even with the texture checkbox off. The log line is now `网格 N 个 · 直接关联到贴图 M 个 · PNG 索引 K 张` followed by `贴图未关联 X 个(按名字猜中 Y 个)`.
+
+### Merge parts into one model
+A character is dozens of `Combined Mesh (root_scene) N` objects. Beta.8 wrote one GLB per mesh, so the gallery showed forty files and each one was a shoe or a sleeve floating at the origin.
+
+`合并分件` (on by default, both the plain and the APK tab) collects meshes during the loop and writes **one GLB per root node**. Positions are transformed by the Transform chain `localToWorld` (`T·R·S` accumulated up `m_Father`, cached per node) and mirrored with `S·M·S`, `S = diag(-1,1,1)`, to stay consistent with the X flip UnityPy's OBJ exporter already applies. Normals are recomputed from the transformed triangles. Each part keeps its own texture as its own primitive/material. Groups above 160k vertices are chunked into `name_1.glb`, `name_2.glb`; if the scene GLB fails to build, the parts are written individually instead of being lost.
+
+### Free camera + wall-friendly defaults
+`enablePan`, `screenSpacePanning`, and `TOUCH.TWO = DOLLY_PAN`: one finger orbits, two fingers pan, pinch zooms, double-tap resets. A chip row (`Front / Side / Top / Iso / Wire`) snaps the camera to an axis or toggles wireframe.
+
+### Fixes
+- **Shared bufferView broke multi-primitive rendering.** Accessors pointing into one vertex buffer at different `byteOffset`s read as the whole range in three.js — every part drew the entire mesh, stacked at the origin. Each part now gets its own `bufferView`.
+- **`renderer.outputEncoding` was left at linear**, which made every model look dark and washed out. Set to `sRGBEncoding`, hemisphere light raised, and a camera-parented fill light added so the back side isn't black.
+- **A mesh that wrote 0 bytes was still counted as OK.** Empty writes are now deleted and reported as failures.
+- Self-check gained `合并/世界变换`: two quads merged, position verified at 1.75 and 0.50, mirror math and name fallback asserted.
+
 ## [1.2.0-beta.8] — 2026-12-14 · beta
 
 Models you can actually look at. Until now `Mesh` produced a `.obj` — geometry with no material, no texture, and nothing on a phone that opens `.obj`.

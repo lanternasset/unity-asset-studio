@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.8"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.9"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -5061,7 +5061,7 @@ def _write_report(src, out, t0, label="Unity"):
 
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
             do_mesh=False, do_text=True, do_font=True, do_mono=True, do_mat=True,
-            do_shader=True, do_clip=True):
+            do_shader=True, do_clip=True, do_merge=True):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -5150,15 +5150,34 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
 
         # 模型要带贴图: 先建三张表(网格->贴图、已导出PNG索引、path_id->对象)。
         # 必须放在 objs 就绪之后 —— 之前插在 dirs 段会拿到未定义的 objs。
-        _mesh_tex, _tex_idx, _by_pid = {}, {}, {}
+        _mesh_info_map, _tex_idx, _by_pid, _tex_name_idx = {}, {}, {}, {}
+        _mesh_groups, _tex_miss, _by_name_hit = {}, [], [0]
         if do_mesh and total:
             with LOCK:
                 STATE["phase"] = "mesh_map"
             _log("建立材质/贴图关联(模型带贴图必要的一步)…")
             _by_pid = {getattr(o, "path_id", 0): o for o in objs}
-            _mesh_tex = _mesh_tex_map(objs)
+            _mesh_info_map = _mesh_info(objs)
             _tex_idx = _tex_png_index(os.path.join(out, "贴图")) if "Texture2D" in dirs else {}
-            _log("关联到 %d 个网格的贴图" % len(_mesh_tex))
+            for _tpid, _tp in _tex_idx.items():
+                _tn = _norm_name(str(_tp).rsplit("_", 1)[0])
+                if _tn:
+                    _tex_name_idx.setdefault(_tn, _tpid)
+            # 没勾"贴图"时 _tex_idx 是空的, 但对象还在内存里, 按名字兜底要能现场解码
+            for _o in objs:
+                if getattr(getattr(_o, "type", None), "name", "") != "Texture2D":
+                    continue
+                try:
+                    _tn2 = _norm_name(_o.peek_name())
+                except BaseException:
+                    continue
+                if _tn2:
+                    _tex_name_idx.setdefault(_tn2, _o.path_id)
+            _hit = sum(1 for v in _mesh_info_map.values() if v.get("tex"))
+            _log("网格 %d 个 · 直接关联到贴图 %d 个 · PNG 索引 %d 张"
+                 % (len(_mesh_info_map), _hit, len(_tex_idx)))
+            if do_merge:
+                _log("合并模式: 同一个根节点下的分件会合成一个 GLB")
 
         T_STAT = {"read": 0.0, "decode": 0.0, "save": 0.0}
         # PNG 编码 + 写盘放到线程池: Pillow 在 C 层会释放 GIL, 4 线程能实打实省时间
@@ -5227,36 +5246,59 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             STATE["skip"] += 1
                     else:
                         nm = _safe_name(getattr(data, "m_Name", "") or "mesh")
-                        # 优先 GLB: 带贴图、体积小、手机上能直接转着看。
-                        # 转不出来(几何异常)就退回 OBJ, 至少几何还在。
-                        glb = None
-                        if txt:
+                        _mi = _mesh_info_map.get(o.path_id) or {}
+                        tpid = _mi.get("tex") or 0
+                        png = None
+                        if tpid:
+                            png = _tex_png_bytes(tpid, _tex_idx, _by_pid)
+                        if not png:
+                            # 材质链断了(跨文件 PPtr / 父子装配), 才敢按名字猜
+                            tpid = _tex_by_name(nm, _tex_name_idx)
+                            if tpid:
+                                png = _tex_png_bytes(tpid, _tex_idx, _by_pid)
+                                _by_name_hit[0] += 1
+                        if not png:
+                            _tex_miss.append(nm)
+                        if do_merge:
+                            # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
+                            _mesh_groups.setdefault(_mi.get("root") or "scene", []).append(
+                                (txt, png, _mi.get("m4"), nm))
+                            with LOCK:
+                                STATE["ok"] += 1
+                        else:
+                            glb = None
                             try:
-                                tpid = _mesh_tex.get(o.path_id) or 0
-                                png = _tex_png_bytes(tpid, _tex_idx, _by_pid) if tpid else None
                                 glb = _mesh_glb(txt, nm, png)
                             except BaseException as e:
                                 _log("GLB 转换失败 %s: %r" % (nm, e))
                                 glb = None
-                        if glb:
-                            dst = os.path.join(dirs[t], "%s_%s.glb" % (nm, o.path_id))
-                            payload, mode = glb, "wb"
-                        else:
-                            dst = os.path.join(dirs[t], "%s_%s.obj" % (nm, o.path_id))
-                            payload, mode = txt.encode("utf-8"), "wb"
-                        try:
-                            if os.path.exists(dst) and os.path.getsize(dst) > 0:
-                                with LOCK:
-                                    STATE["skip"] += 1
+                            if glb:
+                                dst = os.path.join(dirs[t], "%s_%s.glb" % (nm, o.path_id))
+                                payload, mode = glb, "wb"
                             else:
-                                with open(dst, mode) as f:
-                                    f.write(payload)
+                                dst = os.path.join(dirs[t], "%s_%s.obj" % (nm, o.path_id))
+                                payload, mode = txt.encode("utf-8"), "wb"
+                            try:
+                                if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                                    with LOCK:
+                                        STATE["skip"] += 1
+                                else:
+                                    with open(dst, mode) as f:
+                                        f.write(payload)
+                                    if os.path.getsize(dst) == 0:
+                                        os.unlink(dst)
+                                        raise IOError("写入 0 字节")
+                                    with LOCK:
+                                        STATE["ok"] += 1
+                            except BaseException as e:
+                                try:
+                                    if os.path.exists(dst) and os.path.getsize(dst) == 0:
+                                        os.unlink(dst)
+                                except BaseException:
+                                    pass
                                 with LOCK:
-                                    STATE["ok"] += 1
-                        except BaseException as e:
-                            with LOCK:
-                                STATE["fail"] += 1
-                            _log("模型写盘失败 %s: %r" % (nm, e))
+                                    STATE["fail"] += 1
+                                _log("模型写盘失败 %s: %r" % (nm, e))
                 elif t == "TextAsset":
                     raw = _text_asset_bytes(data)
                     if not raw:
@@ -5424,6 +5466,58 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
             _save_pool.shutdown(wait=True)
         _log("耗时分布: 读对象 %.1fs · 纹理解码 %.1fs · 存PNG %.1fs · 存失败 %d"
              % (T_STAT["read"], T_STAT["decode"], T_STAT["save"], _save_fail[0]))
+
+        # —— 合并分件: 每个根节点一个 GLB ——
+        if do_mesh and _mesh_groups:
+            with LOCK:
+                STATE["phase"] = "mesh_merge"
+            _log("合并分件: %d 个根节点 / %d 个网格"
+                 % (len(_mesh_groups), sum(len(v) for v in _mesh_groups.values())))
+            for _root, _items in _mesh_groups.items():
+                if not _items:
+                    continue
+                _rnm = _safe_name(_root or "scene")
+                # 顶点太多就切片, 免得一个 GLB 几百 MB 在手机上炸掉
+                chunk, acc_v, part = [], 0, 1
+                chunks = []
+                for it in _items:
+                    nv = (it[0] or "").count("\nv ") + 1
+                    if chunk and acc_v + nv > 160000:
+                        chunks.append((part, chunk))
+                        part += 1
+                        chunk, acc_v = [], 0
+                    chunk.append(it)
+                    acc_v += nv
+                if chunk:
+                    chunks.append((part, chunk))
+                for pno, citems in chunks:
+                    try:
+                        blob = _scene_glb(citems, _rnm)
+                    except BaseException as e:
+                        _log("合并失败 %s: %r" % (_rnm, e))
+                        blob = None
+                    if not blob:
+                        # 合不了就退回去逐个写, 别让用户一个文件都拿不到
+                        for _t, _p, _m, _l in citems:
+                            try:
+                                g = _mesh_glb(_t, _l, _p)
+                                if g:
+                                    with open(os.path.join(dirs["Mesh"], "%s.glb" % _l), "wb") as f:
+                                        f.write(g)
+                            except BaseException:
+                                pass
+                        continue
+                    _fn = "%s.glb" % _rnm if len(chunks) == 1 else "%s_%d.glb" % (_rnm, pno)
+                    try:
+                        with open(os.path.join(dirs["Mesh"], _fn), "wb") as f:
+                            f.write(blob)
+                        _log("合并写出 %s · %d 个分件 · %.1f MB"
+                             % (_fn, len(citems), len(blob) / 1048576.0))
+                    except BaseException as e:
+                        _log("合并写盘失败 %s: %r" % (_fn, e))
+        if _tex_miss:
+            _log("贴图未关联 %d 个(按名字猜中 %d 个), 前 3 个: %s"
+                 % (len(_tex_miss), _by_name_hit[0], ", ".join(_tex_miss[:3])))
 
         # —— 并发解码待处理的 FSB5 音频(图片始终串行) ——
         if decode_tasks:
@@ -6431,6 +6525,361 @@ def _love_worker(apks, out, do_tex, do_audio, do_generic):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+# ===================== Transform / 合并 / 贴图兜底 =====================
+# Unity 的左手里被 UnityPy 的 OBJ 导出统一做了 X 取反(连面绕序一起反),
+# 所以世界矩阵也必须跟着做一次 S·M·S, 否则合并出来的位置会左右翻。
+_IDENT4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+           0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+
+def _m4_mul(a, b):
+    """行主序 4x4 相乘。"""
+    out = [0.0] * 16
+    for r in range(4):
+        r4 = r * 4
+        for c in range(4):
+            out[r4 + c] = (a[r4] * b[c] + a[r4 + 1] * b[4 + c]
+                           + a[r4 + 2] * b[8 + c] + a[r4 + 3] * b[12 + c])
+    return out
+
+
+def _mirror_x(m):
+    """S·M·S, S=diag(-1,1,1): 第 0 行与第 0 列各取反, 对角项正好抵掉。"""
+    out = list(m)
+    for i in range(4):
+        out[i * 4] = -out[i * 4]
+    for j in range(4):
+        out[j] = -out[j]
+    return out
+
+
+def _tf_local(tf):
+    """Transform 的 local TRS -> 行主序 4x4(Unity 左手)。"""
+    try:
+        p = getattr(tf, "m_LocalPosition", None)
+        q = getattr(tf, "m_LocalRotation", None)
+        s = getattr(tf, "m_LocalScale", None)
+        px, py, pz = (float(p[0]), float(p[1]), float(p[2])) if p else (0.0, 0.0, 0.0)
+        qx, qy, qz, qw = (float(q[0]), float(q[1]), float(q[2]), float(q[3])) if q else (0.0, 0.0, 0.0, 1.0)
+        sx, sy, sz = (float(s[0]), float(s[1]), float(s[2])) if s else (1.0, 1.0, 1.0)
+    except BaseException:
+        return list(_IDENT4)
+    xx, yy, zz = qx * qx, qy * qy, qz * qz
+    xy, xz, yz = qx * qy, qx * qz, qy * qz
+    wx, wy, wz = qw * qx, qw * qy, qw * qz
+    return [
+        (1 - 2 * (yy + zz)) * sx, 2 * (xy - wz) * sx, 2 * (xz + wy) * sx, px,
+        2 * (xy + wz) * sy, (1 - 2 * (xx + zz)) * sy, 2 * (yz - wx) * sy, py,
+        2 * (xz - wy) * sz, 2 * (yz + wx) * sz, (1 - 2 * (xx + yy)) * sz, pz,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+
+
+def _tf_parent(tf):
+    try:
+        fa = getattr(tf, "m_Father", None)
+        if fa is None:
+            return None
+        if not (getattr(fa, "path_id", 0) or 0):
+            return None
+        return fa.deref_parse_as_object()
+    except BaseException:
+        return None
+
+
+def _tf_world(tf, cache, depth=0):
+    """一路累乘到根, 结果已做 X 镜像。带缓存: 一个角色几十根骨头也只算一遍。"""
+    if tf is None or depth > 40:
+        return list(_IDENT4)
+    key = getattr(tf, "path_id", 0) or id(tf)
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    local = _tf_local(tf)
+    fa = _tf_parent(tf)
+    m = _m4_mul(_tf_world(fa, cache, depth + 1), local) if fa is not None else local
+    cache[key] = m
+    return m
+
+
+def _tf_root_name(tf):
+    """爬到最顶层, 用那个 GameObject 的名字当组名。"""
+    depth = 0
+    while tf is not None and depth < 40:
+        fa = _tf_parent(tf)
+        if fa is None:
+            break
+        tf = fa
+        depth += 1
+    try:
+        return str(tf.m_GameObject.read().m_Name or "") or "scene"
+    except BaseException:
+        return "scene"
+
+
+def _renderer_transform(r):
+    """Renderer -> GameObject -> 那个 ClassID 4 的 Transform。"""
+    try:
+        go = getattr(r, "m_GameObject", None)
+        if go is None:
+            return None
+        gobj = go.read()
+        for cp in (getattr(gobj, "m_Component", None) or []):
+            ptr = getattr(cp, "component", cp)
+            try:
+                obj = ptr.deref_parse_as_object()
+            except BaseException:
+                obj = None
+            if obj is not None and getattr(getattr(obj, "type", None), "name", "") == "Transform":
+                return obj
+    except BaseException:
+        pass
+    return None
+
+
+def _norm_name(n):
+    """名字归一: 去 (Clone) / _LOD0 / 结尾数字, 用来做贴图兜底匹配。"""
+    t = str(n or "").lower()
+    t = re.sub(r"\(clone\)", "", t)
+    t = re.sub(r"_[a-z]*lod\d+", "", t)
+    t = re.sub(r"[_\-]?\d+$", "", t)
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", t)
+
+
+_TEX_BAD = ("normal", "nrm", "bump", "mask", "spec", "metal", "rough",
+            "height", "gloss", "emiss", "occlusion", "ao", "cavity")
+
+
+def _tex_by_name(mesh_name, name_idx):
+    """材质链断了才走这条: 用网格名去猜贴图。
+    只认"前缀包含且够长(>=4)"的, 且排掉法线/遮罩这类非颜色贴图 —— 宁可不给, 也不能贴错。"""
+    nm = _norm_name(mesh_name)
+    if len(nm) < 4 or not name_idx:
+        return 0
+    best, best_len = 0, 0
+    for tn, pid in name_idx.items():
+        if len(tn) < 4:
+            continue
+        if any(b in tn for b in _TEX_BAD):
+            continue
+        if nm.startswith(tn) or tn.startswith(nm):
+            ln = min(len(nm), len(tn))
+            if ln > best_len:
+                best, best_len = pid, ln
+    return best
+
+
+def _mesh_info(objs):
+    """mesh path_id -> {tex, tf, m4, root, has_mat}。贴图/合并都靠这张表。"""
+    mat_tex, renders = {}, []
+    for o in objs:
+        tn = getattr(getattr(o, "type", None), "name", "")
+        try:
+            if tn == "Material":
+                m = o.read()
+                te = getattr(getattr(m, "m_SavedProperties", None), "m_TexEnvs", None)
+                try:
+                    entries = list(te)
+                except BaseException:
+                    entries = []
+                cand = []
+                for e in entries:
+                    try:
+                        k, v = e[0], e[1]
+                    except BaseException:
+                        continue
+                    pid = getattr(getattr(v, "m_Texture", None), "path_id", 0) or 0
+                    if pid:
+                        cand.append((str(k), pid))
+                for pref in ("_MainTex", "_BaseMap", "_BaseColorMap", "_BaseMap1",
+                             "_Albedo", "_Diffuse", "_MainTexture"):
+                    hit = [pid for k, pid in cand if k == pref]
+                    if hit:
+                        mat_tex[o.path_id] = hit[0]
+                        break
+                if o.path_id not in mat_tex and cand:
+                    mat_tex[o.path_id] = cand[0][1]
+            elif tn in ("MeshRenderer", "SkinnedMeshRenderer"):
+                renders.append(o)
+        except BaseException:
+            continue
+    out, cache = {}, {}
+    for o in renders:
+        try:
+            r = o.read()
+            mp = getattr(getattr(r, "m_Mesh", None), "path_id", 0) or 0
+            if not mp:
+                continue
+            rec = out.setdefault(mp, {"tex": 0, "tf": None, "m4": None, "root": "", "has_mat": True})
+            mats = getattr(r, "m_Materials", None) or []
+            if not mats:
+                rec["has_mat"] = False
+            for mo in mats:
+                pid = getattr(mo, "path_id", 0) or 0
+                if pid and pid in mat_tex:
+                    rec["tex"] = mat_tex[pid]
+                    break
+            tf = _renderer_transform(r)
+            if tf is not None:
+                rec["tf"] = tf
+                rec["m4"] = _mirror_x(_tf_world(tf, cache))
+                rec["root"] = _tf_root_name(tf)
+        except BaseException:
+            continue
+    return out
+
+
+def _scene_glb(items, name="scene", limit_verts=160000):
+    """多个网格合成一个 GLB: 每个 item 一个 primitive(各自贴图), 顶点按世界矩阵落地。
+    items: [(obj_text, tex_png_or_None, m4_or_None, label)]"""
+    import array as _array
+    pos_all, uv_all, nrm_all, idx_all = [], [], [], []
+    prims, mats = [], []
+    base = 0
+    for obj_text, tex_png, m4, label in items:
+        pos, uvs, nrm, faces = _obj_faces(obj_text or "")
+        if not pos or not faces:
+            continue
+        vmap, vlist, tlist, nlist, idx = {}, [], [], [], []
+        has_uv = bool(uvs)
+        for corners in faces:
+            for (vi, ti, ni) in corners:
+                key = (vi, ti if has_uv else -1)
+                j = vmap.get(key)
+                if j is None:
+                    j = len(vlist)
+                    vmap[key] = j
+                    p = pos[vi] if 0 <= vi < len(pos) else (0.0, 0.0, 0.0)
+                    if m4 is not None:
+                        x, y, z = p
+                        p = (m4[0] * x + m4[1] * y + m4[2] * z + m4[3],
+                             m4[4] * x + m4[5] * y + m4[6] * z + m4[7],
+                             m4[8] * x + m4[9] * y + m4[10] * z + m4[11])
+                    vlist.append(p)
+                    if has_uv:
+                        uv = uvs[ti] if 0 <= ti < len(uvs) else (0.0, 0.0)
+                        tlist.append((uv[0], 1.0 - uv[1]))
+                idx.append(j)
+        if not vlist:
+            continue
+        tri, k = [], 0
+        for corners in faces:
+            n = len(corners)
+            for t in range(1, n - 1):
+                tri.extend((idx[k], idx[k + t], idx[k + t + 1]))
+            k += n
+        if not tri:
+            continue
+        # 法线按变换后的顶点重算, 免得继承 Unity 里那套已失效的方向
+        acc = [[0.0, 0.0, 0.0] for _ in range(len(vlist))]
+        for i in range(0, len(tri) - 2, 3):
+            a, b, c = tri[i], tri[i + 1], tri[i + 2]
+            pa, pb, pc = vlist[a], vlist[b], vlist[c]
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            for q in (a, b, c):
+                acc[q][0] += nx
+                acc[q][1] += ny
+                acc[q][2] += nz
+        nlist = []
+        for q in acc:
+            ln = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) or 1.0
+            nlist.append((q[0] / ln, q[1] / ln, q[2] / ln))
+        pos_all.extend(vlist)
+        uv_all.extend(tlist)
+        nrm_all.extend(nlist)
+        idx_start = len(idx_all)
+        idx_all.extend(tri)   # 本件内部索引, 各件独立 bufferView 不用加 base
+        prims.append({"material": len(mats), "_label": label, "_base": base,
+                      "_n": len(vlist), "_has_uv": has_uv,
+                      "_idx_start": idx_start, "_idx_n": len(tri),
+                      "_min": [min(p[i] for p in vlist) for i in range(3)],
+                      "_max": [max(p[i] for p in vlist) for i in range(3)]})
+        mats.append({"name": (label or "part") + "_mat",
+                     "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.85},
+                     "doubleSided": True, "_png": tex_png})
+        base += len(vlist)
+        if base >= limit_verts:
+            break
+    if not prims:
+        return None
+
+    bins, views = [], []
+
+    def _buf(arr, target=None):
+        raw = arr.tobytes()
+        off = sum(len(b) for b in bins)
+        pad = (4 - len(raw) % 4) % 4
+        bins.append(raw + b"\x00" * pad)
+        v = {"buffer": 0, "byteOffset": off, "byteLength": len(raw)}
+        if target:
+            v["target"] = target
+        views.append(v)
+        return len(views) - 1
+
+    def _f32(seq):
+        a = _array.array("f")
+        for x in seq:
+            a.append(float(x))
+        return a
+
+    # 每个分件各占自己的 bufferView: 共享 bufferView + accessor.byteOffset 在
+    # three.js / Android WebView 上会飘(读成整段), 分件就会叠在一起或画飞。
+    accessors, prim_json = [], []
+    for pr in prims:
+        n, base_v = pr["_n"], pr["_base"]
+        attrs = {}
+        pv = _buf(_f32([c for p in pos_all[base_v:base_v + n] for c in p]), 34962)
+        accessors.append({"bufferView": pv, "componentType": 5126, "count": n, "type": "VEC3",
+                          "min": pr["_min"], "max": pr["_max"]})
+        attrs["POSITION"] = len(accessors) - 1
+        if pr["_has_uv"]:
+            av = _buf(_f32([c for t in uv_all[base_v:base_v + n] for c in t]), 34962)
+            accessors.append({"bufferView": av, "componentType": 5126, "count": n, "type": "VEC2"})
+            attrs["TEXCOORD_0"] = len(accessors) - 1
+        nv = _buf(_f32([c for q in nrm_all[base_v:base_v + n] for c in q]), 34962)
+        accessors.append({"bufferView": nv, "componentType": 5126, "count": n, "type": "VEC3"})
+        attrs["NORMAL"] = len(accessors) - 1
+        iv = _buf(_array.array("I", idx_all[pr["_idx_start"]:pr["_idx_start"] + pr["_idx_n"]]), 34963)
+        accessors.append({"bufferView": iv, "componentType": 5125,
+                          "count": pr["_idx_n"], "type": "SCALAR"})
+        prim_json.append({"attributes": attrs, "indices": len(accessors) - 1,
+                          "mode": 4, "material": pr["material"]})
+
+    images, textures, materials = [], [], []
+    for i, m in enumerate(mats):
+        png = m.pop("_png", None)
+        if png:
+            off = sum(len(b) for b in bins)
+            bins.append(_pad4(png))
+            views.append({"buffer": 0, "byteOffset": off, "byteLength": len(png)})
+            images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+            textures.append({"sampler": 0, "source": len(images) - 1})
+            m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": len(textures) - 1}
+        materials.append(m)
+
+    gjson = {
+        "asset": {"version": "2.0", "generator": "Unity Asset Studio"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": name}],
+        "meshes": [{"name": name, "primitives": prim_json}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": 0}],
+        "materials": materials,
+    }
+    if images:
+        gjson["images"] = images
+        gjson["textures"] = textures
+        gjson["samplers"] = [{"magFilter": 9729, "minFilter": 9987,
+                              "wrapS": 10497, "wrapT": 10497}]
+    blob = b"".join(bins)
+    gjson["buffers"][0]["byteLength"] = len(blob)
+    return _glb_pack(gjson, blob)
+
+
 def _mesh_tex_map(objs):
     """mesh path_id -> 贴图 path_id。
     路径: MeshRenderer/SkinnedMeshRenderer.m_Mesh -> m_Materials[].m_SavedProperties.m_TexEnvs
@@ -7390,7 +7839,7 @@ class Handler(BaseHTTPRequestHandler):
             PAUSE_EVT.set()
             threading.Thread(target=_apk_worker,
                              args=(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
-                             kwargs=dict(kinds, do_mesh=do_mesh), daemon=True).start()
+                             kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
         if not self.path.startswith("/api/run"):
@@ -7430,7 +7879,7 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_worker,
                          args=(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         kwargs=dict(kinds, do_mesh=do_mesh), daemon=True).start()
+                         kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 

@@ -326,6 +326,39 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "模型素材库", repr(e)[:200])
 
+    # 8.7 合并分件 + 世界变换 + 贴图兜底(beta.9)
+    try:
+        import struct as _st, json as _js
+        _q = ("v -0.5 -0.5 0\n"
+              "v 0.5 -0.5 0\n"
+              "v 0.5 0.5 0\n"
+              "v -0.5 0.5 0\n"
+              "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+              "f 1/1 2/2 3/3\nf 1/1 3/3 4/4\n")
+        _m2 = [0.5, 0, 0, 2.0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1]
+        _b = U._scene_glb([(_q, None, None, "a"), (_q, None, _m2, "b")], "grp")
+        assert _b and _st.unpack("<I", _b[:4])[0] == 0x46546C67, "合并 GLB 头不对"
+        _cl = _st.unpack("<I", _b[12:16])[0]
+        _g = _js.loads(_b[20:20 + _cl].decode("utf-8"))
+        assert len(_g["meshes"][0]["primitives"]) == 2, "合并后不是 2 个分件"
+        _pr = _g["meshes"][0]["primitives"]
+        _a0 = _g["accessors"][_pr[0]["attributes"]["POSITION"]]
+        _a1 = _g["accessors"][_pr[1]["attributes"]["POSITION"]]
+        assert abs(_a1["min"][0] - 1.75) < 1e-4, "世界位移没落到顶点上: %r" % (_a1["min"],)
+        assert _a0["max"][0] < 0.6, "第一个分件被挪动了"
+        # 世界矩阵: 平移 + 缩放 + X 镜像
+        _lw = U._mirror_x([2.0, 0, 0, 5.0, 0, 3.0, 0, 0, 0, 0, 4.0, 0, 0, 0, 0, 1])
+        assert _lw[0] == 2.0 and _lw[3] == -5.0 and _lw[1] == 0.0, "X 镜像算错: %r" % (_lw[:4],)
+        # 贴图兜底: 只认前缀, 不瞎配
+        _ix = {U._norm_name("AC_Shoes_D"): 11, U._norm_name("Knit_normal"): 12}
+        assert U._tex_by_name("AC_Shoes(Clone)", _ix) == 11, "名字兜底没命中"
+        assert U._tex_by_name("xx", _ix) == 0, "名字太短也乱配了"
+        say("PASS", "合并/世界变换", "2 分件合并 · 位移 %r · 镜像 · 名字兜底" % (round(_a1["min"][0], 2),))
+    except AssertionError as e:
+        say("FAIL", "合并/世界变换", str(e))
+    except Exception as e:
+        say("FAIL", "合并/世界变换", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:

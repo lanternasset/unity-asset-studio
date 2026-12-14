@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.2.0-beta.8.apk` —— 67.8 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.2.0-beta.9.apk` —— 67.8 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -174,7 +174,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 | 通道 | 长什么样 | versionCode | 在哪 |
 |---|---|---|---|
 | **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
-| **测试版** | `1.2.0-beta.8` | `10200008` | 标着 *Pre-release* 的 release |
+| **测试版** | `1.2.0-beta.9` | `10200009` | 标着 *Pre-release* 的 release |
 | Alpha | 只内部用 | — | 草稿，不发布 |
 
 `versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：
@@ -184,7 +184,7 @@ versionCode = 主*10,000,000 + 次*100,000 + 修订*1,000 + pre
 pre：稳定版 = 999，测试版 = 1..998
 ```
 
-这样 `1.2.0-beta.8` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.8` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
+这样 `1.2.0-beta.9` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.9` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
 
 稳定版只在一条 beta 线安静一段时间、没有新 bug 之后才切。必须尽快到稳定用户手里的修复走 `1.1.x`，其余都攒到下一条 beta。
 

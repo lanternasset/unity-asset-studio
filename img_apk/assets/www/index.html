@@ -95,6 +95,10 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   padding:8px 12px;font-size:14px;width:auto;flex:0 0 auto;margin-top:0}
 .mv-stage{flex:1;min-height:0;position:relative;touch-action:none}
 .mv-stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.mv-ops{position:absolute;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:nowrap;gap:8px;justify-content:center;padding:0 12px;z-index:3;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.mv-ops .chip{flex:0 0 auto;width:auto;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);color:#e8eef6;font-size:13px;line-height:1;padding:9px 13px;border-radius:999px;backdrop-filter:blur(8px)}
+.mv-ops .chip:active{background:rgba(255,255,255,.22)}
+.mv-ops .chip.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
 .mv-tip{text-align:center;color:#93a2b3;font-size:12px;line-height:1.6;padding:10px 16px 18px;
   box-sizing:border-box;
   white-space:pre-line;word-break:break-word}
@@ -201,6 +205,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（GLB，带贴图）</label>
+    <label class="chk"><input type="checkbox" id="a-merge" checked> 合并分件（同角色合成一个模型）</label>
   </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
@@ -258,6 +263,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（GLB，带贴图）</label>
+    <label class="chk"><input type="checkbox" id="merge" checked> 合并分件（同角色合成一个模型）</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -414,7 +420,14 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button onclick="mvReset()">复位</button>
   </div>
   <div class="mv-stage"><canvas id="mvCanvas"></canvas></div>
-  <div class="mv-tip" id="mvTip">单指拖动旋转 · 双指缩放</div>
+  <div class="mv-ops">
+    <button class="chip" onclick="mvView('front')">前视</button>
+    <button class="chip" onclick="mvView('side')">侧视</button>
+    <button class="chip" onclick="mvView('top')">顶视</button>
+    <button class="chip" onclick="mvView('iso')">等距</button>
+    <button class="chip" id="mvWireBtn" onclick="mvWire()">线框</button>
+  </div>
+  <div class="mv-tip" id="mvTip">单指旋转 · 双指拖动平移 · 双指捏合缩放 · 双击复位</div>
 </div>
 
 <!-- 图片灯箱 -->
@@ -469,7 +482,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.8';
+var APP_VER = '1.2.0-beta.9';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1101,6 +1114,7 @@ async function run(){
     shader: document.getElementById('shader').checked,
     clip: document.getElementById('clip').checked,
     mesh: document.getElementById('mesh').checked,
+    merge: document.getElementById('merge').checked,
     speed: SPEED,
     resume: true
   };
@@ -1333,16 +1347,28 @@ function mvInit(){
   const cv = document.getElementById('mvCanvas');
   const renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true, alpha:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+  // r140 默认线性输出, 不设 sRGB 整屏会发灰发暗(灰模看不清的主因之一)
+  if(THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xdfe9f5, 0x30363d, 1.15));
-  const d1 = new THREE.DirectionalLight(0xffffff, 1.35); d1.position.set(1.2, 1.8, 1.1); scene.add(d1);
-  const d2 = new THREE.DirectionalLight(0xffffff, 0.55); d2.position.set(-1.4, -0.6, -0.9); scene.add(d2);
+  scene.add(new THREE.HemisphereLight(0xdfe9f5, 0x3a424c, 1.45));
+  const d1 = new THREE.DirectionalLight(0xffffff, 1.55); d1.position.set(1.2, 1.8, 1.1); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xffffff, 0.65); d2.position.set(-1.4, -0.6, -0.9); scene.add(d2);
   const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
   camera.position.set(2, 1.6, 2.6);
+  // 跟着相机走的补光: 转到背面也不会黑成一片
+  const head = new THREE.DirectionalLight(0xffffff, 0.75);
+  head.position.set(0.4, 0.6, 1.0);
+  camera.add(head);
+  scene.add(camera);
   const ctrl = new THREE.OrbitControls(camera, cv);
   ctrl.enableDamping = true; ctrl.dampingFactor = 0.08;
   ctrl.minDistance = 0.02; ctrl.maxDistance = 5000;
-  mvS = {renderer, scene, camera, ctrl, root:null, raf:0, home:null};
+  // 单指转、双指拖动平移、双指捏合缩放 —— 手机上看模型最顺的一套
+  ctrl.enablePan = true; ctrl.screenSpacePanning = true;
+  ctrl.panSpeed = 0.9; ctrl.rotateSpeed = 0.9; ctrl.zoomSpeed = 0.9;
+  if(THREE.TOUCH){ ctrl.touches = {ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN}; }
+  cv.addEventListener('dblclick', e=>{ e.preventDefault(); mvReset(); });
+  mvS = {renderer, scene, camera, ctrl, root:null, raf:0, home:null, r:1, dist:3, wire:false};
   const loop = () => {
     mvS.raf = requestAnimationFrame(loop);
     mvS.ctrl.update();
@@ -1393,6 +1419,10 @@ function mvOpen(path, name){
       mvS.ctrl.minDistance = r*0.15; mvS.ctrl.maxDistance = r*12;
       mvS.ctrl.update();
       mvS.home = {p:mvS.camera.position.clone(), t:new THREE.Vector3(0,0,0)};
+      mvS.r = r; mvS.dist = dist;
+      const wb = document.getElementById('mvWireBtn');
+      if(wb) wb.classList.remove('on');
+      mvS.wire = false;
       const box2 = new THREE.Vector3();
       box.getSize(box2);
       document.getElementById('mvTip').textContent =
@@ -1406,6 +1436,29 @@ function mvOpen(path, name){
   }).catch(e=>{
     document.getElementById('mvTip').textContent = mvT('读取失败: ','Read failed: ')+e;
   });
+}
+function mvView(dir){
+  if(!mvS || !mvS.root) return;
+  const d = mvS.dist || 3, t = new THREE.Vector3(0,0,0);
+  const pos = {
+    front: [0, 0, d],
+    side:  [d, 0, 0],
+    top:   [0, d, 0.0001],
+    iso:   [d*0.62, d*0.46, d*0.72]
+  }[dir] || [d*0.62, d*0.46, d*0.72];
+  mvS.ctrl.target.copy(t);
+  mvS.camera.position.set(pos[0], pos[1], pos[2]);
+  mvS.ctrl.update();
+}
+function mvWire(){
+  if(!mvS || !mvS.root) return;
+  mvS.wire = !mvS.wire;
+  mvS.root.traverse(o=>{
+    if(!o.isMesh || !o.material) return;
+    (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ m.wireframe = mvS.wire; });
+  });
+  const b = document.getElementById('mvWireBtn');
+  if(b) b.classList.toggle('on', mvS.wire);
 }
 function mvOpenMedia(i){ const it = libItems[i]; if(!it) return; mvOpen(it.path, it.name); }
 function mvReset(){
@@ -1741,6 +1794,7 @@ async function apkStart(){
     shader: document.getElementById('a-shader').checked,
     clip: document.getElementById('a-clip').checked,
     mesh: document.getElementById('a-mesh').checked,
+    merge: document.getElementById('a-merge').checked,
     bundle_key: (document.getElementById('a-key') || {}).value || '',
     speed: SPEED
   };
@@ -2202,6 +2256,9 @@ setInterval(async ()=>{
  "仅文件": "File only",
  "可 3D 预览": "3D preview",
  "单指拖动旋转 · 双指缩放": "Drag to rotate · pinch to zoom",
+ "单指旋转 · 双指拖动平移 · 双指捏合缩放 · 双击复位": "Drag to orbit · two-finger drag to pan · pinch to zoom · double-tap to reset",
+ "前视": "Front", "侧视": "Side", "顶视": "Top", "等距": "Iso", "线框": "Wire",
+ "合并分件（同角色合成一个模型）": "Merge parts (one model per character)",
  "请求失败:": "Request failed:",
  "出错:": "Error:",
  "正在删除…": "Deleting…",
