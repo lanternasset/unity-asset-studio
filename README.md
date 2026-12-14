@@ -104,7 +104,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | **Sprite sheet → video** | FFmpeg compositing, optional audio track |
 | **Asset browser** | Pinch-zoom lightbox, audio player, type filters, filename search |
 | **Resumable runs** | Interrupted? Existing outputs are skipped by name without decoding, so a re-run takes seconds |
-| **Self-check** | 22 checks: interpreter, Pillow round-trip, UnityPy, native texture decoder (real BC1 block, compared pixel by pixel — the library's return code carries no error signal), dlopen of the three big libs, ffmpeg run + real encode, vgmstream (CLI launches, plus an embedded CRI ADX decoded to WAV), output dir, startup time, eleven feature checks (including texture linking by material name, GLB accessor bounds, texture downscale for phone preview, and log folding). The report is saved as `Download/UnityAssetStudio-selfcheck.txt` and `.json`, and the panel copies it in one tap |
+| **Self-check** | 25 checks: interpreter, Pillow round-trip, UnityPy, native texture decoder (real BC1 block, compared pixel by pixel — the library's return code carries no error signal), dlopen of the three big libs, ffmpeg run + real encode, vgmstream (CLI launches, plus an embedded CRI ADX decoded to WAV), output dir, startup time, eleven feature checks (texture linking by material name, GLB accessor bounds, texture downscale for phone preview, log folding). 25/25 pass on a real arm64 device, cold start to interactive 0.47 s. The report is saved as `Download/UnityAssetStudio-selfcheck.txt` and `.json`, and the panel copies it in one tap |
 
 ## Screenshots
 

@@ -27,8 +27,8 @@ All notable changes are documented here.
 ### Changed — 产物体检
 - 从只看 magic 改为结构校验。GLB：版本、声明长度、JSON 可 parse、accessor 边界、texture source 越界、image mimeType。PNG 查 `IEND` 尾块；WAV 扫 `fmt `/`data`；json 可 parse；>64 MB 的 GLB 只验头。
 
-### Added — 自检 18 → 22 项
-新增 `贴图关联`、`产物体检`、`贴图限流`、`日志折叠`。四项均做反向验证（逻辑改坏后自检必须 FAIL）。x86 全量 `PASS=22 FAIL=0 SKIP=3`。
+### Added — 自检 18 → 25 项
+新增 `贴图关联`、`产物体检`、`贴图限流`、`日志折叠`。四项均做反向验证（逻辑改坏后自检必须 FAIL）。x86 全量 `PASS=22 FAIL=0 SKIP=3`（3 项是 arm64 专属 `.so`），真机 arm64 `PASS=25 FAIL=0 SKIP=0`，启动到可交互 0.47 s。
 
 ### Not in this version
 - 无 TypeTree 的 Renderer/Material 关键字段二进制兜底解析。

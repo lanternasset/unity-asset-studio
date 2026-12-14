@@ -695,9 +695,19 @@ try:
     _cands.append(tempfile.gettempdir())
 
     _done = []
+    _seen_dir = set()
     for _d in _cands:
         if len(_done) >= 2 or not _d or not os.path.isdir(_d):
             continue
+        # /sdcard/Download 与 /storage/emulated/0/Download 是同一个目录(符号链接),
+        # 不去重就会写两遍、日志里还报成两个位置。
+        try:
+            _real = os.path.realpath(_d)
+        except Exception:
+            _real = _d
+        if _real in _seen_dir:
+            continue
+        _seen_dir.add(_real)
         try:
             _p1 = os.path.join(_d, "UnityAssetStudio-selfcheck.txt")
             _p2 = os.path.join(_d, "UnityAssetStudio-selfcheck.json")

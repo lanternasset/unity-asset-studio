@@ -104,7 +104,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 | **序列帧转视频** | FFmpeg 合成，可挂音频轨 |
 | **素材库** | 手势缩放灯箱、音频播放器、类型筛选、文件名搜索 |
 | **断点续跑** | 中断后按文件名跳过已有产物、不解码，重跑只要几秒 |
-| **运行时自检** | 22 项：解释器、Pillow 读写、UnityPy、原生纹理解码（真解一个 BC1 块并逐像素比对，不认返回码）、三个大库 dlopen、ffmpeg 实跑实编、vgmstream（CLI 可执行 + 内嵌 CRI ADX 真解成 WAV）、输出目录可写、启动耗时、11 项功能自检（含材质名反查贴图、GLB accessor 越界、贴图限流防 OOM、日志折叠）。报告自动落成 `Download/UnityAssetStudio-selfcheck.txt` 和 `.json`，面板可一键复制 |
+| **运行时自检** | 25 项：解释器、Pillow 读写、UnityPy、原生纹理解码（真解一个 BC1 块并逐像素比对，不认返回码）、三个大库 dlopen、ffmpeg 实跑实编、vgmstream（CLI 可执行 + 内嵌 CRI ADX 真解成 WAV）、输出目录可写、启动耗时、11 项功能自检（材质名反查贴图、GLB accessor 越界、贴图限流防 OOM、日志折叠）。真机 arm64 25/25 全过，冷启动到首页可交互 0.47 s。报告自动落成 `Download/UnityAssetStudio-selfcheck.txt` 和 `.json`，面板可一键复制 |
 
 ## 截图
 
@@ -150,7 +150,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
 
-出问题先点右下角 **自检**，22 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
+出问题先点右下角 **自检**，25 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
 
 ## Termux 模式（可选）
 
