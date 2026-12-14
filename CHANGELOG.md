@@ -13,7 +13,7 @@ All notable changes are documented here.
   多引擎容器识别（含反例）、RPG Maker 密钥反推、素材库分类规则、贴图全链（mock Texture2D → PNG → GLB）、
   路径穿越防护、断点续跑、i18n 覆盖（每个 `mvT()` 必须有英文）。
 - SKIP 必须带原因并单独计数，不混进全绿；x86 `PASS=37 FAIL=0 SKIP=3`（3 个是 arm64 `.so` 不在 x86 环境），
-  真机 43/43。
+  真机实测 **43/43 全过、SKIP 0、3.7 s**（Neo11 / Android 15 / arm64）。
 
 ### 实时进度
 - `selfcheck.py` 每行带 `k/N` 与「已用 Xs · 剩余约 Ys」，剩余按实际速率 ÷ 基准速率放大。
