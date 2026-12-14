@@ -113,7 +113,7 @@ PLAN = [
     ("HTTP 路由", 0.80), ("并发 API", 0.40), ("APK 直解链路", 0.25),
     ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
     ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
-    ("i18n 覆盖", 0.25),
+    ("i18n 覆盖", 0.25), ("流数据兜底", 0.05),
 ]
 
 _T_START = time.time()
@@ -295,11 +295,15 @@ else:
 # 6.1 只证明"CLI 拉得起来、参数校验正常", 这里 rc 非 0 是**预期行为**, 不是失败;
 # 6.2 才是"真能解一段游戏音频"——喂内嵌的 CRI ADX, 要求输出成合法 WAV。
 vg = libpath("vgmstream_cli")
+# 判红的条件是"内置了 libvgmstream_cli.so 却拉不起来" —— 那说明内置运行时坏了。
+# 只是外面没装 vgmstream-cli(PC 验证环境), 属于缺件, 记 SKIP 并写原因, 不能算全绿。
+_VG_EMB = bool(LIBDIR) and os.path.exists(os.path.join(LIBDIR, "libvgmstream_cli.so"))
 if not vg:
-    # 内置运行时里必须有(音频解码全靠它); 纯 PC 环境没装就不该判红
-    say("FAIL" if LIBDIR else "SKIP", "vgmstream CLI",
-        "未找到" + ("" if LIBDIR else "(非内置运行时, 跳过)"))
-    say("FAIL" if LIBDIR else "SKIP", "vgmstream 解码", "没有 CLI 可调")
+    _vg_st = "FAIL" if _VG_EMB else "SKIP"
+    _vg_wh = ("内置 libvgmstream_cli.so 存在但 CLI 拉不起来"
+              if _VG_EMB else "外部环境未提供 vgmstream-cli(真机内置 .so, PC 上跳过)")
+    say(_vg_st, "vgmstream CLI", _vg_wh)
+    say(_vg_st, "vgmstream 解码", _vg_wh)
 else:
     try:
         r = subprocess.run([vg], capture_output=True, text=True, timeout=25)
@@ -863,8 +867,13 @@ if _BACKEND:
             _b9 = "http://127.0.0.1:%d" % _port9
             assert _uo9(_b9 + "/", timeout=5).status == 200, "首页不是 200"
             _j = _js9.loads(_uo9(_b9 + "/api/status", timeout=5).read())
-            assert _j.get("ok") and _j.get("ver"), "/api/status 缺 ok/ver"
+            assert _j.get("alive") is True, "/api/status 缺 alive 健康标志"
+            assert _j.get("ver"), "/api/status 缺 ver"
             assert "processed" in _j, "/api/status 缺进度字段"
+            # ok 在这个接口里是"导出成功计数", 必须是 int。
+            # 用 type() 而不是 isinstance: True 也是 int 的子类, 布尔值混进来要能抓住。
+            assert type(_j.get("ok")) is int, \
+                "/api/status 的 ok 应为计数(int), 实际 %r" % (_j.get("ok"),)
             _j = _js9.loads(_uo9(_b9 + "/api/history", timeout=5).read())
             assert _j.get("ok") is True and isinstance(_j.get("history"), list), "history 结构不对"
             _j = _js9.loads(_uo9(_b9 + "/api/projects", timeout=5).read())
@@ -1137,6 +1146,69 @@ if _BACKEND:
             say("FAIL", "i18n 覆盖", str(e))
         except Exception as e:
             say("FAIL", "i18n 覆盖", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.11 流数据兜底: data.unity3d 这类容器里内嵌 .resS, UnityPy 官方的
+        # get_resource_data 有时 cab 查得到却读不出(真机: 关联 48 个贴图 / 磁盘 0 张 PNG)。
+        # _stream_bytes 必须能自己把字节取出来, 并且失败时给出原因而不是静默。
+        try:
+            from UnityPy.streams import EndianBinaryReader as _EBR11
+            _blob11 = bytes(range(16)) * 4
+
+            class _Cab11(object):          # 模拟 SerializedFile: 只有 .reader
+                def __init__(self, r):
+                    self.reader = r
+
+            class _SD11(object):
+                path = "archive:/CAB-abc/tex.resS"
+                offset = 16
+                size = 32
+
+            class _D11(object):
+                m_StreamData = _SD11()
+
+            class _AF11(object):
+                def __init__(self, env):
+                    self.environment = env
+
+                def load_dependencies(self, names):
+                    pass
+
+            _env11 = U.UnityPy.Environment()
+            # a) 内存 reader 直接命中
+            _env11.cabs["tex.resource"] = _EBR11(_blob11)
+            _b, _w = U._stream_bytes(_D11(), _AF11(_env11))
+            assert _b == _blob11[16:48], "内存 cab 取字节不对: %r / %s" % (_b, _w)
+            # b) cab 是 SerializedFile 形态, 只有 .reader, 官方路径会 AttributeError
+            _env11.cabs["tex.resource"] = _Cab11(_EBR11(_blob11))
+            _b2, _w2 = U._stream_bytes(_D11(), _AF11(_env11))
+            assert _b2 == _blob11[16:48], "cab.reader 兜底失败: %r / %s" % (_b2, _w2)
+
+            # c) 读不满必须返回 None 并说明原因, 不能把短数据当成功
+            class _SD12(object):
+                path = "archive:/CAB-abc/tex.resS"
+                offset = 40
+                size = 999
+
+            class _D12(object):
+                m_StreamData = _SD12()
+
+            _b3, _w3 = U._stream_bytes(_D12(), _AF11(_env11))
+            assert _b3 is None, "短读被当成成功了: %r" % (_b3,)
+            assert "短读" in _w3, "短读没给出原因: %s" % (_w3,)
+
+            # d) 没有 StreamData 时也得说清楚
+            class _D13(object):
+                m_StreamData = None
+
+            _b4, _w4 = U._stream_bytes(_D13(), _AF11(_env11))
+            assert _b4 is None and "StreamData" in _w4, "无 StreamData 分支不对: %s" % (_w4,)
+
+            say("PASS", "流数据兜底", "内存 cab / cab.reader / 短读拒绝 / 无流数据 4 组断言全过")
+        except AssertionError as e:
+            say("FAIL", "流数据兜底", str(e))
+        except Exception as e:
+            say("FAIL", "流数据兜底", repr(e)[:200])
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

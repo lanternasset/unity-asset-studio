@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.18-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.19-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.2.0-beta.18.apk` — 67.9 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.2.0-beta.19.apk` — 67.9 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
@@ -150,7 +150,7 @@ To add a row: open the self-check panel (bottom-right `Self-check`), copy the su
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
 
-If something's wrong, the bottom-right **自检** button runs the 43-check report and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
+If something's wrong, the bottom-right **自检** button runs the 44-check report and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
 
 ## Termux mode (optional)
 
@@ -174,7 +174,7 @@ Versions are semantic, not a build counter. `1.2.3` means: major = incompatible 
 | Channel | Looks like | versionCode | Where |
 |---|---|---|---|
 | **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
-| **Beta** | `1.2.0-beta.18` | `10200018` | releases marked *Pre-release* |
+| **Beta** | `1.2.0-beta.19` | `10200019` | releases marked *Pre-release* |
 | Alpha | internal only | — | drafts, not published |
 
 `versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
@@ -184,7 +184,7 @@ versionCode = MAJOR*10,000,000 + MINOR*100,000 + PATCH*1,000 + pre
 pre = 999 for stable, 1..998 for beta/alpha/rc
 ```
 
-That makes `1.2.0-beta.18` install over `1.2.0-beta.7`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.18` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
+That makes `1.2.0-beta.19` install over `1.2.0-beta.7`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.19` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
 
 Stable builds are cut only when a beta line has been sitting without a new bug for a while. Bugfixes that must reach stable users go out as `1.1.x`; everything else accumulates on the next beta.
 

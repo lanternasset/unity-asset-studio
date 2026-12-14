@@ -4,6 +4,37 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.19] - 2026-12-15
+
+### 修：APK 直解页「成功」显示 `true`
+- 根因是 beta.18 给 `/api/status` 补健康字段时写成 `d["ok"] = True`，直接覆盖了
+  `STATE["ok"]`（导出成功计数）。前端 `a-ok` 读的就是这个字段，于是布尔值被当数字渲染。
+- 改 `d["alive"] = True`，`ok` 恢复为计数。自检加断言 `type(status.ok) is int` —— 用 `type()`
+  而不是 `isinstance()`，因为 `True` 也是 `int` 的子类，`isinstance` 抓不住这种污染。
+
+### 修：`data.unity3d` 里内嵌 `.resS` 取不到字节（贴图 0 张的根因）
+- 现象：`网格 49 · 直接关联贴图 48 · 磁盘 PNG 0 张`，同时 `缺流数据#N path='globalgamemanagers.assets.resS'
+  磁盘=False cab=True` —— 索引认得名字，字节读不出来。
+- 新增 `_stream_bytes(data, af)`，四层兜底：UnityPy 官方 `get_resource_data` →
+  `cab` 本身是 reader 就 `Position + read_bytes` → `cab` 是 SerializedFile 就用它的 `.reader` →
+  按 `{name}.resource` / `{name}.assets.resS` 换候选名再试。
+- 取到字节后塞回 `data.image_data`，UnityPy 解码与自带 ETC/ASTC 解码两条路都能直接用。
+- 取不到时**不再静默**：前 3 条打印「流数据取不到 #n: 名字 · 原因（短读 24/999 这种）」。
+
+### 修：孤立 Mesh 污染场景合并
+- 196 个没有 Renderer / Transform 的 Mesh（prefab 源、合并源）原先也进了 `_mesh_groups`，
+  结果 `合并分件 245 个`，`scene_3.glb` 被 206 个无材质灰片堆满。
+- 改为：只合并有 Renderer 的分件（49 个），孤立 Mesh 只计数（`_by_orphan`），不再进 GLB。
+
+### 自检 44 项
+- 新增「流数据兜底」4 组断言：内存 cab 命中 / `cab.reader` 兜底 / 短读必须拒绝并给原因 / 无 StreamData。
+- `vgmstream` 两项判据修正：只有「内置 `libvgmstream_cli.so` 存在却拉不起来」才判 FAIL；
+  PC 环境没装记 SKIP 并写原因，不再误判成红。
+
+### 已知未处理
+- 未转换纹理 8 个 272.8 MB（VRAM 未压缩）仍原样落盘，无上限。
+- 加载 28.9 s / 内存峰值 2.5 GB：`data.unity3d` + 18983 对象全程驻留，未做按需读。
+
 ## [1.2.0-beta.18] - 2026-12-14
 
 ### 自检升级为 43 项完整功能测试

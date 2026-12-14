@@ -19,7 +19,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.18"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.19"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -5563,9 +5563,13 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 _by_orphan[0] += 1
                             png_mime = ""
                         if do_merge:
-                            # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
-                            _mesh_groups.setdefault(_mi.get("root") or "scene", []).append(
-                                (txt, (png, png_mime) if png else None, _mi.get("m4"), nm))
+                            if _mi:
+                                # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
+                                _mesh_groups.setdefault(_mi.get("root") or "scene", []).append(
+                                    (txt, (png, png_mime) if png else None, _mi.get("m4"), nm))
+                            # 孤立 Mesh(prefab 源/合并源)没有 Renderer 也没有 Transform,
+                            # 合进来只会把 scene_N.glb 撑成几百个分件、还全是没材质的灰片。
+                            # 它们本来就不属于场景, 只计数(见 _by_orphan), 不参与合并。
                             with LOCK:
                                 STATE["ok"] += 1
                         else:
@@ -5703,6 +5707,45 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                         getattr(data, "m_Height", 0),
                                         getattr(data, "m_TextureFormat", "?"),
                                         time.time() - _t0))
+                    if im is None:
+                        # L2.5: 流数据(外置 .resS / bundle 内嵌 .resS)自己取一次。
+                        # UnityPy 在 data.unity3d 这类容器上会 cab=True 却取不到字节,
+                        # 结果是"关联 48 个贴图、磁盘 0 张 PNG"。取到后塞回 image_data,
+                        # 让下面两条解码路径都能直接用。
+                        try:
+                            _rawb, _why = _stream_bytes(data, o.assets_file)
+                        except Exception as _e:
+                            _rawb, _why = None, "调用异常 %r" % (_e,)
+                        if _rawb:
+                            try:
+                                data.image_data = _rawb
+                                im = data.image
+                            except Exception:
+                                im = None
+                            T_STAT["decode"] += 0.0
+                            if im is None:
+                                _t1 = time.time()
+                                im, dlbl = _unity_tex_fallback(data)
+                                T_STAT["decode"] += time.time() - _t1
+                                if im is not None:
+                                    with LOCK:
+                                        STATE["etcdec"] = STATE.get("etcdec", 0) + 1
+                                        n_etc = STATE["etcdec"]
+                                    if n_etc <= 8:
+                                        _log("流数据补取后解出 %s · %s · %dx%d"
+                                             % (getattr(data, "m_Name", ""), dlbl,
+                                                getattr(data, "m_Width", 0),
+                                                getattr(data, "m_Height", 0)))
+                            if im is not None:
+                                with LOCK:
+                                    STATE["sdhit"] = STATE.get("sdhit", 0) + 1
+                        else:
+                            with LOCK:
+                                STATE["sdfail"] = STATE.get("sdfail", 0) + 1
+                                _n = STATE["sdfail"]
+                            if _n <= 3:
+                                _log("流数据取不到 #%d: %s · %s"
+                                     % (_n, getattr(data, "m_Name", ""), _why))
                     if im is None:
                         # L2: 解不出的压缩纹理原样归档, 不丢数据(与 Godot 分支一致)
                         _fmt = -1
@@ -7461,6 +7504,78 @@ def _tex_png_bytes(pid, png_index, by_pid, max_side=None):
         return None, ""
 
 
+
+# ===================== 流数据兜底(Texture2D.m_StreamData) =====================
+def _stream_bytes(data, af):
+    """按 m_StreamData 取原始字节。返回 (bytes|None, 说明)。
+
+    UnityPy 的 get_resource_data 只会去 environment.cabs 里按 4 个候选名查,
+    查到之后直接 Position=offset / read_bytes(size)。在 data.unity3d 这种
+    压缩容器里, 内嵌 .resS 注册进去的 reader 有时读不满(size 跨了多个 entry),
+    于是整张图被判"缺流数据"。这里逐层试, 并把失败原因带回去:
+      a) UnityPy 官方 get_resource_data
+      b) cab 本身就是 reader      -> Position + read_bytes
+      c) cab 是 SerializedFile    -> 用它的 .reader
+      d) 遍历 env.files 里的 bundle, 按 entry 名再试一次
+    """
+    sd = getattr(data, "m_StreamData", None)
+    if sd is None:
+        return None, "无 StreamData"
+    path = str(getattr(sd, "path", "") or "")
+    try:
+        off = int(getattr(sd, "offset", 0) or 0)
+        size = int(getattr(sd, "size", 0) or 0)
+    except Exception:
+        return None, "offset/size 非数字"
+    if not path or size <= 0:
+        return None, "path/size 空(内联数据)"
+    base = os.path.basename(str(path).replace("\\", "/"))
+    why = ""
+
+    # a) 官方
+    try:
+        from UnityPy.helpers.ResourceReader import get_resource_data as _grd
+        b = _grd(path, af, off, size)
+        if b and len(b) >= size:
+            return bytes(b[:size]), "resource_reader"
+        why = "官方返回 %d/%d 字节" % (len(b or b""), size)
+    except Exception as e:
+        why = "官方 " + repr(e)[:90]
+
+    env = getattr(af, "environment", None)
+    if env is None:
+        return None, why + " · 无 environment"
+
+    # 缺依赖时先让它把依赖文件加载进来
+    try:
+        af.load_dependencies([base, os.path.splitext(base)[0] + ".resource"])
+    except Exception:
+        pass
+
+    cands = [base, os.path.splitext(base)[0] + ".resource",
+             os.path.splitext(base)[0] + ".assets.resS"]
+    for cand in cands:
+        try:
+            cab = env.get_cab(cand)
+        except Exception:
+            cab = None
+        if cab is None:
+            continue
+        rd = cab if hasattr(cab, "read_bytes") else getattr(cab, "reader", None)
+        if rd is None:
+            why += " · %s 无 reader(%s)" % (cand, type(cab).__name__)
+            continue
+        try:
+            rd.Position = off
+            b = rd.read_bytes(size)
+            if b and len(b) >= size:
+                return bytes(b[:size]), "cab(%s)" % type(cab).__name__
+            why += " · %s 短读 %d/%d" % (cand, len(b or b""), size)
+        except Exception as e:
+            why += " · %s %r" % (cand, e)
+    return None, why[:260]
+
+
 # ===================== Mesh -> GLB(带贴图, 手机可直接看) =====================
 # 不再只吐 .obj: OBJ 没有材质、贴图要另配 mtl, 手机上根本没法看。
 # 走 UnityPy 自带的 OBJ 文本做中转(它负责解 m_CompressedMesh), 再自己封 GLB:
@@ -7984,7 +8099,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 d = dict(STATE)
             d["ver"] = VERSION
-            d["ok"] = True
+            d["alive"] = True   # 健康标志; ok 是导出成功计数, 别覆盖
             d["now"] = time.time()
             d["beat"] = float(d.get("beat") or 0.0)
             d["root"] = ROOT_OUT
