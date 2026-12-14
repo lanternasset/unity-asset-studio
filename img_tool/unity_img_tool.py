@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.9"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.10"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -251,6 +251,36 @@ def _record_history(name, src, finished):
 
 
 # ===================== 素材库: 项目登记 / 分类扫描 =====================
+
+def _is_export_dir(d):
+    """只肯删"我们自己产出的目录": 有回执/进度文件, 或含标准产物子目录。
+    这样即便 projects.json 被改乱, 也不会把别的东西整个删掉。"""
+    try:
+        if not d or not os.path.isdir(d):
+            return False
+        ap = os.path.abspath(d)
+        home = os.path.expanduser("~")
+        if ap == os.sep or ap in ("/sdcard", "/storage", "/storage/emulated/0", home):
+            return False
+        if ap.count(os.sep) < 3:
+            return False
+        marks = ("report.json", ".progress.json", "文件清单.txt",
+                 "贴图", "模型", "音频", "图片", "视频", "精灵")
+        return any(os.path.exists(os.path.join(ap, x)) for x in marks)
+    except BaseException:
+        return False
+
+
+def _dir_size(d):
+    tot = 0
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            try:
+                tot += os.path.getsize(os.path.join(root, f))
+            except BaseException:
+                pass
+    return tot
+
 def _load_projects():
     lst = _load_json(PROJECTS_FILE, [])
     return lst if isinstance(lst, list) else []
@@ -7667,9 +7697,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/projects/remove"):
             cfg = self._read_cfg()
             pid = str(cfg.get("id") or "").strip()
-            lst = [p for p in _load_projects() if p.get("id") != pid]
-            _save_projects(lst)
-            self._send(200, json.dumps({"ok": True})); return
+            want = bool(cfg.get("del_files"))
+            lst = _load_projects()
+            hit = next((p for p in lst if p.get("id") == pid), None)
+            rest = [p for p in lst if p.get("id") != pid]
+            _save_projects(rest)
+            out = {"ok": True, "deleted": False}
+            if want and hit:
+                d = str(hit.get("path") or "").strip()
+                if not _is_export_dir(d):
+                    out["msg"] = "目录不像导出产物，未删除"
+                else:
+                    freed = _dir_size(d)
+                    try:
+                        shutil.rmtree(d, ignore_errors=False)
+                        out.update({"deleted": True, "freed": freed})
+                        _log("已删除本地目录 %s · 释放 %.1f MB" % (d, freed / 1048576.0))
+                    except BaseException as e:
+                        out["msg"] = "删除失败: %r" % (e,)
+            self._send(200, json.dumps(out)); return
 
         if self.path.startswith("/api/pause"):
             with LOCK:

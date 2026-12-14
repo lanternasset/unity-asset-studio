@@ -4,6 +4,18 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.10] — 2026-12-14 · beta
+
+Removing a project from the gallery used to only drop the entry from `~/.unity_projects.json`; the folder stayed on disk with no way to get rid of it from inside the app.
+
+`移除` now opens a three-way sheet instead of acting immediately:
+
+- **同时删除本地文件** — deletes the whole output folder, then reports `已删除本地文件，释放 12.4M`
+- **仅从列表移除（文件保留）** — old behaviour, entry only
+- **取消**
+
+`POST /api/projects/remove` takes `del_files`, and refuses to touch anything that doesn't look like our own output: the path must exist, be at least three levels deep, not be `/`, `/sdcard`, `/storage/emulated/0` or the home directory, and contain one of `report.json` / `.progress.json` / `文件清单.txt` / `贴图` / `模型` / `音频` / `图片` / `视频` / `精灵`. A hand-edited `projects.json` therefore can't be turned into a delete-anything primitive. Freed bytes are summed before removal and returned so the toast can show them.
+
 ## [1.2.0-beta.9] — 2026-12-14 · beta
 
 Three things the beta.8 model viewer got wrong on real data, plus the merge feature that was missing.
