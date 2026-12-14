@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.14"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.15"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -5208,6 +5208,14 @@ def _write_report(src, out, t0, label="Unity"):
     return rep
 
 
+def _done_line(n_ok, n_aok, n_fail, n_afail, n_skip, secs):
+    """收尾那一行。抽成函数是为了能被自检直接调用 ——
+    beta.14 这里曾经写错过一次: 文案 5 个占位符、实参 6 个,
+    % 格式化把多出来的耗时当垃圾, 直接 TypeError 把整轮导出打断。"""
+    return ("完成: 成功 %d(音频 %d), 失败 %d(音频 %d), 跳过 %d(产物已存在/内容为空),"
+            " 总耗时 %.1fs" % (n_ok, n_aok, n_fail, n_afail, n_skip, secs))
+
+
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
             do_mesh=False, do_text=True, do_font=True, do_mono=True, do_mat=True,
             do_shader=True, do_clip=True, do_merge=True):
@@ -5300,7 +5308,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         # 模型要带贴图: 先建三张表(网格->贴图、已导出PNG索引、path_id->对象)。
         # 必须放在 objs 就绪之后 —— 之前插在 dirs 段会拿到未定义的 objs。
         _mesh_info_map, _tex_idx, _by_pid, _tex_name_idx = {}, {}, {}, {}
-        _mesh_groups, _tex_miss, _by_name_hit = {}, [], [0]
+        _mesh_groups, _tex_miss, _by_name_hit, _by_orphan = {}, [], [0], [0]
         more_noskip_reset()
         if do_mesh and total:
             with LOCK:
@@ -5334,8 +5342,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                          if not v.get("tex") and not v.get("has_mat"))
             _slotempty = sum(1 for v in _mesh_info_map.values()
                              if not v.get("tex") and v.get("has_mat"))
-            _log("网格 %d 个 · 直接关联到贴图 %d 个 · PNG 索引 %d 张"
-                 % (len(_mesh_info_map), _hit, len(_tex_idx)))
+            _log("网格 %d 个 · 直接关联到贴图 %d 个 · 磁盘已有 PNG %d 张 / 内存贴图索引 %d 个"
+                 % (len(_mesh_info_map), _hit, len(_tex_idx), len(_tex_name_idx)))
             if _nomat or _slotempty:
                 # 分类之后再谈修哪个: 没材质 = Renderer.m_Materials 空(装配在别的文件);
                 # 有材质但没贴图 = 材质在, 贴图 PPtr 指到当前文件之外或槽位是空的。
@@ -5426,7 +5434,12 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 if png:
                                     _by_name_hit[0] += 1
                         if not png:
-                            _tex_miss.append(nm)
+                            if _mi:
+                                _tex_miss.append(nm)
+                            else:
+                                # 没有 MeshRenderer 的孤立 Mesh(prefab 源/合并源),
+                                # 本来就没有材质槽, 不能算成"贴图未关联"。
+                                _by_orphan[0] += 1
                             png_mime = ""
                         if do_merge:
                             # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
@@ -5684,9 +5697,11 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                              % (_fn, len(citems), len(blob) / 1048576.0))
                     except BaseException as e:
                         _log("合并写盘失败 %s: %r" % (_fn, e))
+        if _tex_miss or _by_orphan[0]:
+            _log("贴图未关联 %d 个(按名字猜中 %d 个) 另有无 renderer 的孤立 Mesh %d 个(本无材质)"
+                 % (len(_tex_miss), _by_name_hit[0], _by_orphan[0]))
         if _tex_miss:
-            _log("贴图未关联 %d 个(按名字猜中 %d 个), 前 3 个: %s"
-                 % (len(_tex_miss), _by_name_hit[0], ", ".join(_tex_miss[:3])))
+            _log("  未关联前 3 个: %s" % ", ".join(_tex_miss[:3]))
         _ns = more_noskip_line()
         if _ns:
             _log("[警告] " + _ns)
@@ -5734,9 +5749,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         _save_json(_progress_path(out), _snapshot(src, out, total, True))
         _record_history(STATE["task"], src, True)
         _register_project(out, STATE["task"])
-        _log("完成: 成功 %d(音频 %d), 失败 %d, 跳过 %d(产物已存在/内容为空), 总耗时 %.1fs" % (
-            STATE["ok"], STATE["aok"], STATE["fail"], STATE["afail"],
-            STATE["skip"], time.time() - t0))
+        _log(_done_line(STATE["ok"], STATE["aok"], STATE["fail"], STATE["afail"],
+                        STATE["skip"], time.time() - t0))
         _write_report(src, out, t0)
     except BaseException as e:
         with LOCK:
@@ -6854,6 +6868,17 @@ _TEX_COLOR_SLOT = ("_maintex", "_basemap", "_basecolormap", "_basemap1",
                    "_basecolortex", "_colortex", "_tex", "_spr")
 
 
+def _is_color_slot(slot):
+    """槽名是不是"画颜色"的那一类。beta.14 这里写过 kl[1:] —— 集合里的元素本身带下划线,
+    去掉下划线就永远对不上, 等于这段兜底从没生效过。"""
+    kl = str(slot or "").lower()
+    if not kl:
+        return False
+    if any(b in kl for b in _TEX_BAD):
+        return False
+    return kl in _TEX_COLOR_SLOT
+
+
 def _is_color_tex(name):
     """这张贴图能不能当"底色"用。法线/遮罩/粗糙度一律不参与 ——
     把法线贴图挂在 baseColor 上, 模型会变成一片灰紫, 比没贴图还难认。"""
@@ -6932,10 +6957,7 @@ def _mesh_info(objs):
                 if o.path_id not in mat_tex and cand:
                     # 兜底: 只接受"看起来像颜色槽"的那些, 槽名里带 bump/normal/mask 的坚决不要
                     for k, pid in cand:
-                        kl = k.lower()
-                        if any(b in kl for b in _TEX_BAD):
-                            continue
-                        if kl.startswith("_") and kl[1:] in _TEX_COLOR_SLOT:
+                        if _is_color_slot(k):
                             mat_tex[o.path_id] = pid
                             break
                     else:

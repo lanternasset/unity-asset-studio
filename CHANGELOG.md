@@ -4,6 +4,27 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.15] — 2026-12-14 · beta
+
+**修 beta.14 的致命回归。beta.14 跑完会抛 `TypeError: not all arguments converted during string formatting`。**
+
+### Fixed — 收尾行格式化崩溃
+- 改文案时多传了 `STATE["afail"]`，文案里漏了对应的 `(音频 %d)`：5 个占位符、6 个实参。产物完整落盘，死在最后一行，界面显示「致命错误」。
+- 收尾行抽成 `_done_line()` 纯函数，可被自检直接调用。
+
+### Added — 自检「格式化参数」
+- 用 `ast` 静态扫全源码，每处「字面量 % (元组)」的占位符数与实参个数逐个比对，当前 181 处全过。
+- 反向验证：改回错配 → `[FAIL] 格式化参数 行5215: 占位符5 实参6`。
+
+### Fixed — 槽位兜底从未生效
+- `kl[1:] in _TEX_COLOR_SLOT` 里集合元素本身带下划线，去掉就永远对不上。抽成 `_is_color_slot()`，加 5 条断言（`_MainTex`/`_Colortex`/`_BaseColormap` 认，`_BumpMap`/`_MaskTex` 拒）。
+
+### Changed — 日志口径
+- `PNG 索引 N 张` 在导出前扫磁盘，首次必为 0。改为同时报磁盘已有 PNG 与内存贴图索引。
+- 无 renderer 的孤立 Mesh 不再计入「贴图未关联」，单独显示。
+
+自检 25 → 26 项，x86 `PASS=23 FAIL=0 SKIP=3`。
+
 ## [1.2.0-beta.14] — 2026-12-14 · beta
 
 按真机 334 MB 包的实际数据修的四类问题（不是合成样本）。

@@ -6,7 +6,7 @@ App 里点右下角「自检」等价于：  libpy314.so -u selfcheck.py
 Termux 里也可以跑：            python3 selfcheck.py
 退出码 0 = 全部关键项通过，1 = 有失败项。
 """
-import os, sys, shutil, ctypes, subprocess, tempfile, time, contextlib
+import os, sys, re, shutil, ctypes, subprocess, tempfile, time, contextlib
 
 LIBDIR = os.environ.get("UAL_LIBDIR") or ""
 RESULT = []
@@ -533,6 +533,11 @@ if _BACKEND:
         assert U._tex_by_name(["M_AC_Belt"], _ix) == 21, "材质名反查没命中"
         assert U._tex_by_name(["AC_Belt(Clone)"], _ix) == 21, "网格名反查没命中"
         assert U._tex_by_name(["zzzz"], _ix) == 0, "不相关的名字也乱配"
+        assert U._is_color_slot("_MainTex"), "标准颜色槽没认出来"
+        assert U._is_color_slot("_Colortex"), "_Colortex 这类扩展槽没认出来"
+        assert U._is_color_slot("_BaseColormap"), "_BaseColormap 没认出来"
+        assert not U._is_color_slot("_BumpMap"), "法线槽被当成颜色槽"
+        assert not U._is_color_slot("_MaskTex"), "遮罩槽被当成颜色槽"
         say("PASS", "贴图关联", "M_/T_/_D 归一到同一 key · 材质名反查命中 · 法线/遮罩不进底色")
     except AssertionError as e:
         say("FAIL", "贴图关联", str(e))
@@ -635,6 +640,40 @@ if _BACKEND:
         say("FAIL", "日志折叠", str(e))
     except Exception as e:
         say("FAIL", "日志折叠", repr(e)[:200])
+
+    # 8.13 格式化参数一致性(beta.15)
+    # beta.14 收尾那行文案写了 5 个占位符、6 个实参, % 格式化在真包跑完时抛
+    # TypeError, 把整轮导出打断 —— 自检全绿、真包崩溃, 典型的合成样本测不出来。
+    # 这里直接静态扫描源码里所有 "字面量 % (元组)" 的占位符数, 一次管住全部同类错误。
+    try:
+        import ast as _ast
+        _ph = re.compile(r"%(?!%)[#0\- +]?\d*(?:\.\d+)?[diouxXeEfFgGcrsab]")
+        with open(U.__file__, "r", encoding="utf-8") as _f:
+            _tree = _ast.parse(_f.read())
+        _bad13, _nchk = [], 0
+        for _n in _ast.walk(_tree):
+            if not (isinstance(_n, _ast.BinOp) and isinstance(_n.op, _ast.Mod)):
+                continue
+            _L, _R = _n.left, _n.right
+            if not (isinstance(_L, _ast.Constant) and isinstance(_L.value, str)):
+                continue
+            _np = len(_ph.findall(_L.value))
+            _nchk += 1
+            if isinstance(_R, _ast.Tuple):
+                if _np != len(_R.elts):
+                    _bad13.append("行%d: 占位符%d 实参%d" % (_n.lineno, _np, len(_R.elts)))
+            elif isinstance(_R, (_ast.Name, _ast.Attribute, _ast.Call, _ast.Subscript)):
+                continue          # 实参本身可能是 tuple 变量, 静态不可知
+            elif _np != 1:
+                _bad13.append("行%d: 占位符%d 实参1" % (_n.lineno, _np))
+        assert not _bad13, "; ".join(_bad13[:3])
+        _d13 = U._done_line(3329, 36, 0, 0, 740, 56.3)
+        assert "成功 3329(音频 36)" in _d13 and "跳过 740" in _d13 and "56.3s" in _d13, _d13
+        say("PASS", "格式化参数", "全源码 %d 处字面量格式化逐个核对 · 收尾行可复现" % _nchk)
+    except AssertionError as e:
+        say("FAIL", "格式化参数", str(e)[:220])
+    except Exception as e:
+        say("FAIL", "格式化参数", repr(e)[:200])
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

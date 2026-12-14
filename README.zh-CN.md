@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.2.0-beta.14.apk` —— 67.8 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.2.0-beta.15.apk` —— 67.8 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -104,7 +104,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 | **序列帧转视频** | FFmpeg 合成，可挂音频轨 |
 | **素材库** | 手势缩放灯箱、音频播放器、类型筛选、文件名搜索 |
 | **断点续跑** | 中断后按文件名跳过已有产物、不解码，重跑只要几秒 |
-| **运行时自检** | 25 项：解释器、Pillow 读写、UnityPy、原生纹理解码（真解一个 BC1 块并逐像素比对，不认返回码）、三个大库 dlopen、ffmpeg 实跑实编、vgmstream（CLI 可执行 + 内嵌 CRI ADX 真解成 WAV）、输出目录可写、启动耗时、11 项功能自检（材质名反查贴图、GLB accessor 越界、贴图限流防 OOM、日志折叠）。真机 arm64 25/25 全过，冷启动到首页可交互 0.47 s。报告自动落成 `Download/UnityAssetStudio-selfcheck.txt` 和 `.json`，面板可一键复制 |
+| **运行时自检** | 26 项：解释器、Pillow 读写、UnityPy、原生纹理解码（真解一个 BC1 块并逐像素比对，不认返回码）、三个大库 dlopen、ffmpeg 实跑实编、vgmstream（CLI 可执行 + 内嵌 CRI ADX 真解成 WAV）、输出目录可写、启动耗时、11 项功能自检（材质名反查贴图、GLB accessor 越界、贴图限流防 OOM、日志折叠、以及全源码 `%` 格式化占位符数与实参数的静态核对）。真机 arm64 26/26 全过，冷启动到首页可交互 0.47 s。报告自动落成 `Download/UnityAssetStudio-selfcheck.txt` 和 `.json`，面板可一键复制 |
 
 ## 截图
 
@@ -150,7 +150,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
 
-出问题先点右下角 **自检**，25 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
+出问题先点右下角 **自检**，26 项结果会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
 
 ## Termux 模式（可选）
 
@@ -174,7 +174,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 | 通道 | 长什么样 | versionCode | 在哪 |
 |---|---|---|---|
 | **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
-| **测试版** | `1.2.0-beta.14` | `10200014` | 标着 *Pre-release* 的 release |
+| **测试版** | `1.2.0-beta.15` | `10200015` | 标着 *Pre-release* 的 release |
 | Alpha | 只内部用 | — | 草稿，不发布 |
 
 `versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：
@@ -184,7 +184,7 @@ versionCode = 主*10,000,000 + 次*100,000 + 修订*1,000 + pre
 pre：稳定版 = 999，测试版 = 1..998
 ```
 
-这样 `1.2.0-beta.14` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.14` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
+这样 `1.2.0-beta.15` 能覆盖 `1.2.0-beta.7`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.15` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
 
 稳定版只在一条 beta 线安静一段时间、没有新 bug 之后才切。必须尽快到稳定用户手里的修复走 `1.1.x`，其余都攒到下一条 beta。
 
