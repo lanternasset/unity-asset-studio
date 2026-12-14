@@ -4,6 +4,38 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.18] - 2026-12-14
+
+### 自检升级为 43 项完整功能测试
+- 分层：L0 运行时底座 / L1 容器与引擎 / L2 资源导出 / L3 流数据与合并 / L4 前端与壳 / L5 并发与清理。
+- 每项独立临时目录，结束清理；不复用输出目录，避免「跳过已存在文件」的假速度。
+- 新增 10 项：HTTP 路由（7 条断言，含越界路径必须拒绝）、4 线程并发 API、假 APK 直解分类链路、
+  多引擎容器识别（含反例）、RPG Maker 密钥反推、素材库分类规则、贴图全链（mock Texture2D → PNG → GLB）、
+  路径穿越防护、断点续跑、i18n 覆盖（每个 `mvT()` 必须有英文）。
+- SKIP 必须带原因并单独计数，不混进全绿；x86 `PASS=37 FAIL=0 SKIP=3`（3 个是 arm64 `.so` 不在 x86 环境），
+  真机 43/43。
+
+### 实时进度
+- `selfcheck.py` 每行带 `k/N` 与「已用 Xs · 剩余约 Ys」，剩余按实际速率 ÷ 基准速率放大。
+- 壳改为逐行推 `window.__selfCheckLine(...)`，面板即时追加 + 进度条，不再等 30 秒一次性刷出。
+- 超时从「固定 45 秒强杀」改为「空闲 90 秒才杀，硬上限 5 分钟」—— 还在出行的进程不该被杀。
+- 输出截断阈值 28 KB → 120 KB。
+
+### 报告字段
+- 导出 `UnityAssetStudio-selfcheck.json/.txt` 增加：构建标识（运行时戳 + 版本 + versionCode）、
+  设备型号、Android 版本 / SDK、版本号；每项含状态/详情/耗时。
+
+### 修
+- `/api/status` 补 `ok` 字段（健康检查接口该有，之前只有 `ver`）。
+- 导出报告那一行原先也走计数，尾行会显示 `44/43`；改为只打印不计数。
+
+### 构建期硬检查
+- 新增 `check_src.py`，在 ECJ 之前跑：`@JavascriptInterface` 必须挂在 `public` 方法上
+  （挂错 WebView 静默不注入，前端只会看到 `undefined`）；`Toast.makeText` 里不许出现中文硬编码（必须走 `L(zh, en)`）。
+- `build.sh` 新增「重打 runtime.zip」阶段：必须在版本号同步之后打包，否则包内 `VERSION` 默认值永远是上一版；
+  `www/index.html` 一并进包（运行时自检的 i18n 项要读它）。
+- `build.sh` 尾部 `| head` 改为 `| sed -n`，消除 SIGPIPE 导致的构建退出码 141。
+
 ## [1.2.0-beta.17] — 2026-12-14 · beta
 
 **全量体检。把源码从头扫了一遍（pyflakes + AST 结构扫描 + 关键路径逐行读），修掉 9 处问题，其中 1 处是本版自己埋的连环雷。**

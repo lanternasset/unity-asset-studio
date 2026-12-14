@@ -77,6 +77,21 @@ for _q in ('../img_tool/unity_img_tool.py', '../../build_embed/pyroot/unity_img_
 print('[sync] APP_VER =', vn)
 PY
 
+# ---------- 重打 runtime.zip ----------
+# 必须在 VERSION / APP_VER 同步之后打, 否则包里永远是上一版的默认版本号。
+# www/index.html 一并进包: 运行时自检的 i18n 覆盖项要读它。
+if [ -d ../../build_embed/pyroot ]; then
+  echo "[rt] 重打 runtime.zip"
+  cp ../img_tool/unity_img_tool.py ../img_tool/selfcheck.py ../../build_embed/pyroot/ 2>/dev/null || true
+  mkdir -p ../../build_embed/pyroot/www
+  cp assets/www/index.html ../../build_embed/pyroot/www/
+  ( cd ../../build_embed/pyroot && rm -f ../runtime.zip \
+      && zip -qr9 ../runtime.zip lib unity_img_tool.py selfcheck.py www/index.html ) \
+    || { echo "[x] runtime.zip 重打失败"; exit 1; }
+  cp ../../build_embed/runtime.zip assets/runtime.zip
+  echo "[rt] runtime.zip $(stat -c %s assets/runtime.zip) B  md5 $(md5sum assets/runtime.zip | cut -d' ' -f1)"
+fi
+
 # ---------- 前端语法自检 ----------
 # index.html 里的 i18n 大字典一旦漏个逗号，整块 script 不执行，
 # 表现为"点切换语言没反应"，而且中文界面看着完全正常，极易漏掉。
@@ -116,6 +131,9 @@ if [ -d libs ]; then
   [ -f libs/arm64-v8a/libpython3.14.so ] || { echo "缺少 libpython3.14.so（内置运行时）"; exit 1; }
   [ -f assets/runtime.zip ] || { echo "缺少 assets/runtime.zip（标准库）"; exit 1; }
 fi
+
+echo "[0.5/7] Java 源码硬检查（JS 接口可见性 / Toast 中文）"
+python3 check_src.py || { echo "[x] 源码检查未通过，停止出包"; exit 1; }
 
 echo "[1/7] 编译 Java (ECJ)"
 java -jar "$ECJ_JAR" -1.8 -nowarn -cp "$AJ" -d build/classes \
@@ -165,6 +183,6 @@ echo "[7/7] 签名"
   --out "$OUT" build/aligned.apk
 
 echo "=== 校验 ==="
-"$BT/aapt2" dump badging "$OUT" | head -6
-"$BT/apksigner" verify --print-certs "$OUT" | head -3
+"$BT/aapt2" dump badging "$OUT" | sed -n "1,6p"
+"$BT/apksigner" verify --print-certs "$OUT" | sed -n "1,3p"
 ls -la "$OUT"

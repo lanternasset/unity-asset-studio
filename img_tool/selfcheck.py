@@ -86,16 +86,79 @@ def _clean(txt):
     return " / ".join(keep)
 
 
+# ===================== 测试清单 / 进度 / 预计时间 =====================
+# 两个档位:
+#   full(默认) —— 把导出、API、容器识别、素材库、i18n 这些功能全跑一遍
+#   quick      —— 只跑运行时底座与导出函数级断言(面板上仍叫"快检")
+# UAL_SC=quick 切快检; App 里点「自检」走 full。
+PROFILE = (os.environ.get("UAL_SC") or "full").strip().lower()
+IS_FULL = PROFILE != "quick"
+QUICK_N = 33        # PLAN 前 33 项属于快检
+
+# (项名, 基准耗时秒). 顺序必须与实际执行顺序一致 —— 收尾会核对项数,
+# 不同步就报 WARN, 不会让清单悄悄过期成一句假话。
+# 基准是 x86_64 实测, 手机通常 3~5 倍, 进度里的"剩余"会按实际速率自动放大。
+PLAN = [
+    ("python", 0.02), ("executable", 0.01), ("libdir", 0.01), ("sys.path", 0.01),
+    ("Pillow", 0.15), ("UnityPy", 0.20), ("texdec", 0.25), ("dlopen", 0.03), ("dlopen", 0.03), ("dlopen", 0.03),
+    ("ffmpeg 运行", 0.25), ("ffmpeg 转视频", 0.20), ("vgmstream CLI", 0.20),
+    ("vgmstream 解码", 0.25), ("输出目录可写", 0.02), ("启动耗时", 0.02),
+    ("勾选开关", 0.02), ("组件/材质/着色器", 0.10),
+    ("模型转 GLB", 0.10), ("导出回执", 0.15), ("空间预检", 0.05),
+    ("模型素材库", 0.02), ("合并/世界变换", 0.10), ("线程参数绑定", 0.05),
+    ("贴图关联", 0.05), ("产物体检", 0.10), ("贴图限流", 0.15),
+    ("日志折叠", 0.02), ("格式化参数", 0.30), ("流数据注册", 0.05),
+    ("合并顶点对齐", 0.10), ("存图线程池", 0.05), ("未转换命名", 0.02),
+    # ---- 以下只在 full 档跑 ----
+    ("HTTP 路由", 0.80), ("并发 API", 0.40), ("APK 直解链路", 0.25),
+    ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
+    ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
+    ("i18n 覆盖", 0.25),
+]
+
 _T_START = time.time()
 _T_LAST = [_T_START]
+_PI = [0]
+
+
+def _plan_left(idx):
+    """还没跑的项预计还要多久(基准秒)。"""
+    rest = PLAN[idx + 1:]
+    if not IS_FULL:
+        rest = rest[:max(0, QUICK_N - (idx + 1))]
+    return sum(c for _, c in rest)
 
 
 def say(state, name, detail=""):
-    """记一项结果，顺带记这一项花了多少毫秒（导出 JSON 时带上）。"""
+    """记一项结果，顺带记这一项花了多少毫秒（导出 JSON 时带上）。
+
+    full 档在行首带 序号/总数 与 已用/剩余, 让 40 多项的长跑有进度感;
+    剩余时间按"实际已用 / 基准已用"的比例放大 —— 手机比 x86 慢几倍,
+    静态数字会一直不准, 这样至少是跟着真实速率走的。"""
     now = time.time()
     RESULT.append((state, name, detail, int((now - _T_LAST[0]) * 1000)))
     _T_LAST[0] = now
-    print("[%s] %s%s" % (state, name, ("  " + detail) if detail else ""), flush=True)
+    idx = _PI[0]
+    _PI[0] = idx + 1
+    line = "[%s] " % state
+    if IS_FULL:
+        line += "%d/%d " % (idx + 1, len(PLAN))
+    line += name
+    if detail:
+        line += "  " + detail
+    if IS_FULL:
+        used = now - _T_START
+        exp = sum(c for _, c in PLAN[:idx + 1]) or 0.01
+        ratio = min(max(used / exp, 0.6), 4.0)
+        line += "  · 已用 %.1fs · 剩余约 %.0fs" % (used, _plan_left(idx) * ratio)
+    print(line, flush=True)
+
+
+if IS_FULL:
+    print("[INFO] 完整功能测试 %d 项 · x86 基准约 %.1fs · 手机通常 3~5 倍"
+          % (len(PLAN), sum(c for _, c in PLAN)), flush=True)
+else:
+    print("[INFO] 快检 %d 项(不带 API/容器/i18n)" % QUICK_N, flush=True)
 
 
 @contextlib.contextmanager
@@ -249,7 +312,7 @@ else:
         say("FAIL", "vgmstream CLI", repr(e))
 
     try:
-        import base64 as _b64, json as _js3
+        import base64 as _b64
         _adx = os.path.join(tempfile.gettempdir(), "ual_sc_fixture.adx")
         _raw = _b64.b64decode(_ADX_B64)
         with open(_adx, "wb") as f:
@@ -779,12 +842,312 @@ if _BACKEND:
     except Exception as e:
         say("FAIL", "未转换命名", repr(e)[:200])
 
+    # ================= 以下只在 full 档跑: 把每个功能都真跑一遍 =================
+
+    # 9.1 HTTP 路由: 起真服务, 逐个接口打过去。以前这块完全没测过,
+    # 路径越界防护挂了(或路由写错路径)自检也照样全绿。
+    _srv = None
+    if IS_FULL:
+        try:
+            import json as _js9
+            import threading as _th9
+            import socket as _sk9
+            from urllib.request import urlopen as _uo9
+            from urllib.error import HTTPError as _urle
+            _s0 = _sk9.socket()
+            _s0.bind(("127.0.0.1", 0))
+            _port9 = _s0.getsockname()[1]
+            _s0.close()
+            _srv = U.ThreadingHTTPServer(("127.0.0.1", _port9), U.Handler)
+            _th9.Thread(target=_srv.serve_forever, daemon=True).start()
+            _b9 = "http://127.0.0.1:%d" % _port9
+            assert _uo9(_b9 + "/", timeout=5).status == 200, "首页不是 200"
+            _j = _js9.loads(_uo9(_b9 + "/api/status", timeout=5).read())
+            assert _j.get("ok") and _j.get("ver"), "/api/status 缺 ok/ver"
+            assert "processed" in _j, "/api/status 缺进度字段"
+            _j = _js9.loads(_uo9(_b9 + "/api/history", timeout=5).read())
+            assert _j.get("ok") is True and isinstance(_j.get("history"), list), "history 结构不对"
+            _j = _js9.loads(_uo9(_b9 + "/api/projects", timeout=5).read())
+            assert isinstance(_j.get("projects"), list), "projects 结构不对"
+            _j = _js9.loads(_uo9(_b9 + "/api/media?path=/etc", timeout=5).read())
+            assert _j.get("ok") is False, "越界目录没被拒"
+            try:
+                _uo9(_b9 + "/api/file?path=/etc/passwd", timeout=5)
+                raise AssertionError("越界文件没被拒")
+            except _urle as _e9:
+                assert _e9.code == 404, "越界文件返回 %s 而非 404" % _e9.code
+            _j = _js9.loads(_uo9(_b9 + "/api/nope", timeout=5).read())
+            assert _j.get("msg") == "backend alive", "未知路径没走兜底"
+            say("PASS", "HTTP 路由", "首页/status/history/projects/media越界/file越界404/未知路径 7 条全过")
+        except AssertionError as e:
+            say("FAIL", "HTTP 路由", str(e))
+        except Exception as e:
+            say("FAIL", "HTTP 路由", repr(e)[:200])
+        finally:
+            if _srv is not None:
+                try:
+                    _srv.shutdown()
+                except Exception:
+                    pass
+    if IS_FULL:
+        # 9.2 并发 API: ThreadingHTTPServer 的意义就是"一个连接挂住不堵队列",
+        # 这条要验证它真的并发, 不是串行冒充。
+        _srv2 = None
+        try:
+            import threading as _th10
+            import socket as _sk10
+            from urllib.request import urlopen as _uo10
+            _s1 = _sk10.socket()
+            _s1.bind(("127.0.0.1", 0))
+            _p10 = _s1.getsockname()[1]
+            _s1.close()
+            _srv2 = U.ThreadingHTTPServer(("127.0.0.1", _p10), U.Handler)
+            _th10.Thread(target=_srv2.serve_forever, daemon=True).start()
+            _u10 = "http://127.0.0.1:%d/api/history" % _p10
+            _codes = []
+            _lock10 = _th10.Lock()
+
+            def _hit():
+                try:
+                    _c = _uo10(_u10, timeout=8).status
+                except Exception:
+                    _c = 0
+                with _lock10:
+                    _codes.append(_c)
+
+            _ts = [_th10.Thread(target=_hit) for _ in range(4)]
+            _t0 = time.time()
+            for _t in _ts:
+                _t.start()
+            for _t in _ts:
+                _t.join(10)
+            _el = time.time() - _t0
+            assert len(_codes) == 4 and all(c == 200 for c in _codes), "返回码 %r" % (_codes,)
+            say("PASS", "并发 API", "4 线程同时打 /api/history · 全 200 · %.2fs" % _el)
+        except AssertionError as e:
+            say("FAIL", "并发 API", str(e))
+        except Exception as e:
+            say("FAIL", "并发 API", repr(e)[:200])
+        finally:
+            if _srv2 is not None:
+                try:
+                    _srv2.shutdown()
+                except Exception:
+                    pass
+
+    if IS_FULL:
+        # 9.3 APK 直解链路: 造一个结构正确的假 APK, 验证分类与引擎判定。
+        # 真包容易几十上百 MB, 自检不能拖着用户等下载。
+        try:
+            import zipfile as _zf9
+            _ap9 = os.path.join(_TMP, "sc.apk")
+            with _zf9.ZipFile(_ap9, "w") as _z:
+                _z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00")
+                _z.writestr("assets/bin/Data/globalgamemanagers", b"\x00" * 64)
+                _z.writestr("assets/bin/Data/sharedassets0.assets", b"\x00" * 64)
+                _z.writestr("assets/bin/Data/globalgamemanagers.assets.resS", b"\x01" * 32)
+                _z.writestr("assets/bin/Data/managed/metadata/global-metadata.dat", b"m" * 8)
+                _z.writestr("assets/icon.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 24)
+                _z.writestr("lib/arm64-v8a/libunity.so", b"\x7fELF")
+                _z.writestr("res/layout/a.xml", b"<x/>")
+            _r9 = U._apk_scan_zip([_ap9])
+            assert len(_r9["serials"]) == 2, "序列化文件 %d 个, 期望 2" % len(_r9["serials"])
+            assert len(_r9["ress"]) == 1, ".resS 没被挑出来"
+            assert "Unity/IL2CPP" in _r9["engine"], "引擎判定 %r" % _r9["engine"]
+            _mnames = [i.filename for _, i in _r9["media"]]
+            assert any(n.endswith("icon.png") for n in _mnames), "直读图片漏了"
+            assert not any(n.startswith("lib/") for n in _mnames), "lib/ 不该进直读媒体"
+            say("PASS", "APK 直解链路", "假 APK · 序列化2/流数据1/直读1 · lib与res被排除 · 引擎 Unity/IL2CPP")
+        except AssertionError as e:
+            say("FAIL", "APK 直解链路", str(e))
+        except Exception as e:
+            say("FAIL", "APK 直解链路", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.4 其它引擎容器识别(纯判定函数, 不真解包)
+        try:
+            assert U._cocos_detect(["assets/src/settings.js"]) == "Cocos(Creator)", "Cocos 脚本没认出来"
+            assert U._cocos_detect([], 1) == "Cocos(图集)", "带 frames 的 plist 没认出来"
+            assert U._cocos_detect(["lib/arm64-v8a/libcocos2djs.so"]).startswith("Cocos2d-x"), "cocos2d-x so 没认出来"
+            assert U._renpy_detect(["game/script.rpyc"]) is True, "Ren'Py rpyc 没认出来"
+            assert U._renpy_detect(["assets/renpy/bootstrap.py"]) is True, "renpy 目录没认出来"
+            assert U._renpy_detect(["assets/icon.png"]) is False, "普通包被误判成 Ren'Py"
+            assert "Unreal" in U._ue_detect(["a/b.pak", "c/d.pak"]), "pak 没认出来"
+            assert U._ue_detect(["a.png"]) == "", "普通包被误判成 Unreal"
+            say("PASS", "容器识别", "Cocos(Creator/图集/2dx) · Ren'Py(rpyc/目录) · Unreal(pak) · 误判也验了")
+        except AssertionError as e:
+            say("FAIL", "容器识别", str(e))
+        except Exception as e:
+            say("FAIL", "容器识别", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.5 RPG Maker 密钥反推
+        try:
+            _k32 = "0123456789abcdef0123456789abcdef"
+            assert U._rpg_json_find_key({"a": {"b": {"encryptionKey": _k32}}}) == _k32, "嵌套层没找到"
+            assert U._rpg_json_find_key([{"encryptionKey": _k32}]) == _k32, "列表层没找到"
+            assert U._rpg_json_find_key({"encryptionKey": "tooshort"}) is None, "长度不对也返回了"
+            assert U._rpg_json_find_key({"k": 1}) is None, "没密钥却返回了值"
+            assert U._rpg_is_png(b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 8), "真 PNG 没认出来"
+            assert not U._rpg_is_png(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32), "假 PNG 被当成真的"
+            say("PASS", "RPG 密钥反推", "嵌套/列表都能挖 · 短 key 与无 key 拒绝 · 真/假 PNG 判定")
+        except AssertionError as e:
+            say("FAIL", "RPG 密钥反推", str(e))
+        except Exception as e:
+            say("FAIL", "RPG 密钥反推", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.6 素材库分类: .bin 不能再被算成音频(beta.16 的真机事故)
+        try:
+            assert U._lib_classify("", "a.wav") == "audio"
+            assert U._lib_classify("", "a.png") == "image"
+            assert U._lib_classify("", "a.glb") == "model"
+            assert U._lib_classify("", "a.bin") is None, ".bin 又被算成某一类了"
+            assert U._lib_classify("未转换/ETC2", "a.bin") is None, "未转换目录不该出现在素材库"
+            assert U._lib_classify("音频", "a.bin") == "audio", "音频目录里的文件应跟目录走"
+            assert U._lib_classify("模型", "a.obj") == "model"
+            assert U._lib_classify("", "a.mp4") == "video"
+            say("PASS", "素材库规则", "8 条: 扩展名/目录优先/.bin 不进任何分类")
+        except AssertionError as e:
+            say("FAIL", "素材库规则", str(e))
+        except Exception as e:
+            say("FAIL", "素材库规则", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.7 贴图全链: mock 一个 Texture2D -> PNG -> 挂到 mesh -> 校验 GLB 里真有贴图。
+        # 这条能抓住"贴图关联修好了但字节取不到"这种断在半路的情况。
+        try:
+            from PIL import Image as _Im7
+            class _FakeTex(object):
+                def __init__(self, im):
+                    self._im = im
+                def read(self):
+                    return self
+                @property
+                def image(self):
+                    return self._im
+            _im7 = _Im7.new("RGBA", (48, 32), (200, 40, 60, 255))
+            _png7, _mime7 = U._tex_png_bytes(777, {}, {777: _FakeTex(_im7)})
+            assert _png7 and _png7[:8] == b"\x89PNG\r\n\x1a\n", "取不到 PNG 字节"
+            _obj7 = ("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
+                     "f 1/1 2/2 3/3")
+            _glb7 = U._mesh_glb(_obj7, "texmesh", _png7, _mime7)
+            assert _glb7, "带贴图的 GLB 没产出"
+            _ok7, _why7 = U._check_glb(_glb7, len(_glb7))
+            assert _ok7, "结构校验没过: %s" % (_why7,)
+            import struct as _S7
+            import json as _J7
+            _jl7 = _S7.unpack("<I", _glb7[12:16])[0]
+            _gj7 = _J7.loads(_glb7[20:20 + _jl7])
+            assert _gj7.get("images") and _gj7.get("textures"), "GLB 里没有 image/texture"
+            _mt7 = _gj7["materials"][0]["pbrMetallicRoughness"]
+            assert _mt7.get("baseColorTexture"), "材质没挂 baseColorTexture"
+            assert _gj7["images"][0]["mimeType"] == "image/png", "mime 不对"
+            say("PASS", "贴图全链", "mock Texture2D → PNG → GLB · image/texture/material 都在 · 结构校验通过")
+        except AssertionError as e:
+            say("FAIL", "贴图全链", str(e))
+        except Exception as e:
+            say("FAIL", "贴图全链", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.8 路径与文件名安全
+        try:
+            assert U._safe_name('a/b\\c:d*e?f"g<h>i|j') == "a_b_c_d_e_f_g_h_i_j", "非法字符没清干净"
+            assert U._safe_name("") == "unnamed", "空名没兜底"
+            assert U._safe_name("  ") == "unnamed", "全空白没兜底"
+            assert U._safe_lib_path("/etc/passwd") is None, "越界文件没拒"
+            assert U._safe_lib_path("/etc") is None, "目录当文件没拒"
+            assert U._safe_lib_dir("/etc") is None, "越界目录没拒"
+            say("PASS", "路径安全", "非法字符清洗 · 空名兜底 · 越界文件/目录一律拒绝")
+        except AssertionError as e:
+            say("FAIL", "路径安全", str(e))
+        except Exception as e:
+            say("FAIL", "路径安全", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.9 断点续跑: 进度文件落在任务目录, 读写要能对上
+        try:
+            import json as _J9
+            _o9 = os.path.join(_TMP, "resume")
+            os.makedirs(_o9, exist_ok=True)
+            _pp9 = U._progress_path(_o9)
+            assert _pp9.startswith(_o9), "进度文件不在任务目录里"
+            with open(_pp9, "w", encoding="utf-8") as _f:
+                _f.write(_J9.dumps({"done": 42, "total": 100}))
+            _back9 = _J9.load(open(_pp9, encoding="utf-8"))
+            assert _back9["done"] == 42 and _back9["total"] == 100, "读回来对不上"
+            say("PASS", "断点续跑", "进度文件落在任务目录 · 写入/读回一致")
+        except AssertionError as e:
+            say("FAIL", "断点续跑", str(e))
+        except Exception as e:
+            say("FAIL", "断点续跑", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.10 i18n 覆盖: 前端每个 mvT() 必须给英文, 否则英文界面会漏中文
+        try:
+            _root10 = os.path.dirname(os.path.abspath(__file__))
+            _src10 = ""
+            for _c10 in (os.path.join(_root10, "www", "index.html"),
+                         os.path.join(_root10, "index.html"),
+                         os.path.join(_root10, "assets", "www", "index.html")):
+                if os.path.isfile(_c10):
+                    with open(_c10, encoding="utf-8") as _f:
+                        _src10 = _f.read()
+                    break
+            if not _src10:
+                raise AssertionError("找不到 index.html（自检包内没有前端资源）")
+            # 括号/引号感知扫描: 数每个 mvT(...) 的顶层逗号, 定义行(后面跟 {)跳过。
+            # 只数调用, 因为定义行永远是 mvT(zh, en){ 两个形参, 会假通过。
+            _calls, _defs = [], 0
+            _i10, _n10 = 0, len(_src10)
+            while True:
+                _i10 = _src10.find("mvT(", _i10)
+                if _i10 < 0:
+                    break
+                _j10 = _i10 + 4
+                _d10, _cm10, _q10 = 1, 0, ""
+                while _j10 < _n10 and _d10:
+                    _ch = _src10[_j10]
+                    if _q10:
+                        if _ch == "\\":
+                            _j10 += 2
+                            continue
+                        if _ch == _q10:
+                            _q10 = ""
+                    else:
+                        if _ch in "'\"`":
+                            _q10 = _ch
+                        elif _ch == "(":
+                            _d10 += 1
+                        elif _ch == ")":
+                            _d10 -= 1
+                        elif _ch == "," and _d10 == 1:
+                            _cm10 += 1
+                    _j10 += 1
+                if _src10[_j10:_j10 + 1] == "{":
+                    _defs += 1
+                else:
+                    _calls.append((_cm10, _src10[_i10:_j10][:70]))
+                _i10 = _j10
+            _one = [b for c, b in _calls if c == 0]
+            assert not _one, "%d 处 mvT() 只有一个参数(英文缺失): %s" % (len(_one), _one[:2])
+            assert len(_calls) >= 20, "只扫到 %d 处 mvT() 调用, 前端结构可能变了" % len(_calls)
+            say("PASS", "i18n 覆盖", "%d 处调用全部带英文(另有 %d 处函数定义)" % (len(_calls), _defs))
+        except AssertionError as e:
+            say("FAIL", "i18n 覆盖", str(e))
+        except Exception as e:
+            say("FAIL", "i18n 覆盖", repr(e)[:200])
+
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
     except Exception:
         pass
 
 # ---- 汇总 + 导出 ----------------------------------------------------------
+_expect = len(PLAN) if IS_FULL else QUICK_N
+if _PI[0] != _expect:
+    print("[WARN] 清单写的是 %d 项, 实际跑了 %d 项 —— PLAN 和代码不同步, 预计时间会偏"
+          % (_expect, _PI[0]), flush=True)
 bad = [r for r in RESULT if r[0] == "FAIL"]
 n_pass = len([r for r in RESULT if r[0] == "PASS"])
 n_skip = len([r for r in RESULT if r[0] == "SKIP"])
@@ -803,11 +1166,14 @@ try:
     import json as _json
     _meta = {
         "app": "Unity Asset Studio",
-        "version": os.environ.get("UAL_VER", ""),
+        "version": (os.environ.get("UAL_VER") or getattr(U, "VERSION", "") or ""),
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
         "python": sys.version.split()[0],
         "platform": sys.platform + " / " + (os.uname().machine if hasattr(os, "uname") else "?"),
         "libdir": LIBDIR or "<PATH>",
+        "build": os.environ.get("UAL_BUILD", ""),
+        "device": os.environ.get("UAL_DEVICE", ""),
+        "android": os.environ.get("UAL_ANDROID", ""),
         "total_ms": _total_ms,
         "pass": n_pass, "fail": len(bad), "skip": n_skip,
         "verdict": verdict,
@@ -861,10 +1227,13 @@ try:
             _done.append(_p1)
         except Exception:
             pass
+    # 导出是收尾动作, 不进项计数(否则尾行会变成 44/43)
     if _done:
-        say("INFO", "报告已导出", " · ".join([os.path.dirname(p) for p in _done]))
+        _msg = " · ".join([os.path.dirname(p) for p in _done])
+        RESULT.append(("INFO", "报告已导出", _msg, 0))
+        print("[INFO] 报告已导出  " + _msg, flush=True)
     else:
-        say("INFO", "报告未导出", "所有候选目录都不可写")
+        print("[INFO] 报告未导出  所有候选目录都不可写", flush=True)
 except Exception as _e:
     print("[INFO] 导出报告失败: %r" % (_e,), flush=True)
 

@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r38";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r39";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -299,6 +299,10 @@ public class MainActivity extends Activity {
         env.put("UAL_VER", verName());
         env.put("UAL_ROOT", outRoot());
         env.put("UAL_PORT", String.valueOf(apiPort));
+        env.put("UAL_BUILD", buildTag());
+        env.put("UAL_DEVICE", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+        env.put("UAL_ANDROID", android.os.Build.VERSION.RELEASE
+                + " / SDK " + android.os.Build.VERSION.SDK_INT);
         env.put("HOME", getFilesDir().getAbsolutePath());
         env.put("TMPDIR", getFilesDir().getAbsolutePath());
         env.put("LANG", "C.UTF-8");
@@ -312,6 +316,17 @@ public class MainActivity extends Activity {
     }
 
     /** 后端显示的版本号直接取本 APK 的 versionName，省得两处各写一份再对不上。 */
+    /** 报告里用的构建标识: 运行时戳 + 版本 + versionCode, 对不上包就能一眼看出来。 */
+    private String buildTag() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            return RT_STAMP + " / " + pi.versionName + " / vc" + pi.versionCode;
+        } catch (Throwable t) {
+            return RT_STAMP;
+        }
+    }
+
     private String verName() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -320,10 +335,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 同步执行 selfcheck.py，最多 45 秒，返回全部输出。 */
-    private String selfCheck() {
-        StringBuilder out = new StringBuilder();
+    /** 跑 selfcheck.py: 逐行推给前端(实时进度) + 攒成整段给结束回调。
+     *  自检现在是 43 项完整功能测试, 真机 20~40s, 所以超时改成"空闲 90 秒"而不是固定值:
+     *  还在出行的进程不该被杀, 卡死不出行的才该杀。硬上限 5 分钟兜底。 */
+    private String selfCheck(final WebView target) {
+        final StringBuilder out = new StringBuilder();
         Process p = null;
+        final long[] lastLine = {System.currentTimeMillis()};
         try {
             String libDir = getApplicationInfo().nativeLibraryDir;
             File dir = rtDir();
@@ -342,6 +360,10 @@ public class MainActivity extends Activity {
             env.put("UAL_LIBDIR", libDir);
             env.put("UAL_VER", verName());
             env.put("UAL_ROOT", outRoot());
+            env.put("UAL_BUILD", buildTag());
+            env.put("UAL_DEVICE", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+            env.put("UAL_ANDROID", android.os.Build.VERSION.RELEASE
+                    + " / SDK " + android.os.Build.VERSION.SDK_INT);
             if (bootMs > 0L) env.put("UAL_BOOT_MS", String.valueOf(bootMs));
             env.put("HOME", getFilesDir().getAbsolutePath());
             env.put("TMPDIR", getFilesDir().getAbsolutePath());
@@ -352,8 +374,16 @@ public class MainActivity extends Activity {
             final Process fp = p;
             Thread killer = new Thread(new Runnable() {
                 public void run() {
-                    try { Thread.sleep(45000); } catch (InterruptedException e) { return; }
-                    try { fp.destroy(); } catch (Throwable ignored) {}
+                    long hard = System.currentTimeMillis() + 300000L;
+                    while (true) {
+                        try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                        if (!fp.isAlive()) return;
+                        long now = System.currentTimeMillis();
+                        if (now > hard || now - lastLine[0] > 90000L) {
+                            try { fp.destroy(); } catch (Throwable ignored) {}
+                            return;
+                        }
+                    }
                 }
             });
             killer.setDaemon(true);
@@ -363,14 +393,25 @@ public class MainActivity extends Activity {
                     new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
             String line;
             while ((line = br.readLine()) != null) {
+                lastLine[0] = System.currentTimeMillis();
                 String t = line.trim();
                 if (!t.isEmpty() && t.charAt(0) != '['
                         && !t.startsWith("汇总") && !t.startsWith("结论")
                         && !t.startsWith("===") && !t.startsWith("自检异常")) {
                     continue;   // 丢掉 Android linker 的 WARNING 刷屏
                 }
+                if (t.isEmpty()) continue;
                 out.append(t).append('\n');
-                if (out.length() > 28000) { out.append("...(截断)\n"); break; }
+                if (target != null) {
+                    final String js = "window.__selfCheckLine&&window.__selfCheckLine("
+                            + org.json.JSONObject.quote(t) + ");";
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            try { target.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+                        }
+                    });
+                }
+                if (out.length() > 120000) { out.append("...(截断)\n"); break; }
             }
             br.close();
             p.waitFor();
@@ -496,7 +537,8 @@ public class MainActivity extends Activity {
           .append("c.style.cssText='position:fixed;right:12px;bottom:6px;z-index:9999;padding:8px 12px;")
           .append("border-radius:20px;background:rgba(120,120,130,.35);color:#e6e8ea;font:12px sans-serif;")
           .append("border:1px solid rgba(255,255,255,.18)';")
-          .append("c.onclick=function(){try{c.textContent='自检中…';AppBridge.selfCheckAsync();}")
+          .append("c.onclick=function(){try{c.textContent='自检中…';")
+          .append("window.__selfCheckStart&&window.__selfCheckStart();AppBridge.selfCheckAsync();}")
           .append("catch(e){c.textContent='自检';alert(''+e);}};")
           .append("document.body.appendChild(c);}");
         js.append("})();");
@@ -879,7 +921,7 @@ public class MainActivity extends Activity {
         public void selfCheckAsync() {
             new Thread(new Runnable() {
                 public void run() {
-                    final String out = selfCheck();
+                    final String out = selfCheck(web);
                     try { writeSmall(new File(getFilesDir(), "selfcheck.txt"), out); } catch (Throwable ignored) {}
                     runOnUiThread(new Runnable() {
                         public void run() {
