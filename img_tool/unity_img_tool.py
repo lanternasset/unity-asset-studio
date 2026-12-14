@@ -23,7 +23,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.6"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.7"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4938,6 +4938,106 @@ def _apply_speed(prof):
     return max(1, sj)
 
 
+def _write_report(src, out, t0, label="Unity"):
+    """跑完把"到底出了什么"写成两份东西:
+    report.json   机器可读: 各目录文件数/字节、计数、耗时、失败日志摘录
+    文件清单.txt  人眼/脚本可读: 每行 字节数 <TAB> 相对路径
+    以前只有一句"完成: 成功 N", 用户没法核对漏了什么, 也没法把结果贴给别人比对。"""
+    files = []
+    total_bytes = 0
+    skip_names = (PROGRESS_NAME, "report.json", "文件清单.txt")
+    for root, _dirs, names in os.walk(out):
+        for n in names:
+            if n in skip_names:
+                continue
+            fp = os.path.join(root, n)
+            try:
+                sz = os.path.getsize(fp)
+            except OSError:
+                continue
+            total_bytes += sz
+            files.append((os.path.relpath(fp, out), sz))
+    by_dir = {}
+    for rel, sz in files:
+        top = rel.split(os.sep)[0] if os.sep in rel else "(根)"
+        rec = by_dir.setdefault(top, [0, 0])
+        rec[0] += 1
+        rec[1] += sz
+    # 顺带体检: 产物头部对不对。0 字节、假 PNG、坏 WAV 这类静默损坏
+    # 从文件大小看不出来, 得看头几个字节。
+    bad = []
+    checked = 0
+    for rel, sz in files:
+        ext = os.path.splitext(rel)[1].lower()
+        if ext not in (".png", ".wav", ".obj", ".json", ".otf", ".ttf"):
+            continue
+        checked += 1
+        if checked > 20000:
+            break
+        fp = os.path.join(out, rel)
+        try:
+            with open(fp, "rb") as f:
+                head = f.read(16)
+            ok = True
+            if sz == 0:
+                ok = False
+            elif ext == ".png":
+                ok = head[:8] == b"\x89PNG\r\n\x1a\n"
+            elif ext == ".wav":
+                ok = head[:4] == b"RIFF"
+            elif ext in (".otf", ".ttf"):
+                ok = head[:4] in (b"OTTO", b"\x00\x01\x00\x00", b"true", b"ttcf")
+            elif ext == ".json":
+                if sz <= 262144:
+                    with open(fp, "r", encoding="utf-8") as f:
+                        json.load(f)
+            elif ext == ".obj":
+                if sz <= 262144:
+                    with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                        blob = f.read()
+                    ok = ("\nv " in blob) or blob.startswith("v ") or ("f " in blob)
+            if not ok and len(bad) < 200:
+                bad.append({"rel": rel, "bytes": sz, "why": "空文件或头部不对"})
+        except BaseException:
+            if len(bad) < 200:
+                bad.append({"rel": rel, "bytes": sz, "why": "无法读取/解析"})
+    fails = []
+    with LOCK:
+        for line in STATE.get("logs") or []:
+            if "失败" in line or "fail" in line.lower():
+                fails.append(line)
+    rep = {
+        "tool": "Unity Asset Studio",
+        "version": VERSION,
+        "kind": label,
+        "src": src,
+        "out": out,
+        "elapsed_s": round(time.time() - t0, 1),
+        "counts": {k: int(STATE.get(k, 0)) for k in ("ok", "skip", "fail", "aok", "afail")},
+        "files": len(files),
+        "bytes": total_bytes,
+        "by_dir": {k: {"files": v[0], "bytes": v[1]} for k, v in sorted(by_dir.items())},
+        "integrity": {"checked": checked, "bad": len(bad), "samples": bad[:20]},
+        "failed_lines": fails[-100:],
+        "generated_at": int(time.time()),
+    }
+    try:
+        _save_json(os.path.join(out, "report.json"), rep)
+        with open(os.path.join(out, "文件清单.txt"), "w", encoding="utf-8") as f:
+            for rel, sz in sorted(files):
+                f.write("%d\t%s\n" % (sz, rel.replace(os.sep, "/")))
+    except BaseException as e:
+        _log("报告写盘失败: %r" % (e,))
+        return rep
+    _log("报告: report.json + 文件清单.txt (%d 个文件, %.1f MB)"
+         % (len(files), total_bytes / 1048576.0))
+    if bad:
+        _log("体检: %d/%d 个产物头部不对, 例: %s" % (len(bad), checked, bad[0]["rel"]))
+    elif checked:
+        _log("体检: %d 个产物头部全部正常" % checked)
+    return rep
+
+
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
             do_mesh=False, do_text=True, do_font=True, do_mono=True, do_mat=True,
             do_shader=True, do_clip=True):
@@ -5321,6 +5421,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         _log("完成: 成功 %d(音频 %d), 失败 %d(音频 %d), 空引用 %d, 总耗时 %.1fs" % (
             STATE["ok"], STATE["aok"], STATE["fail"], STATE["afail"],
             STATE["skip"], time.time() - t0))
+        _write_report(src, out, t0)
     except BaseException as e:
         with LOCK:
             STATE["error"] = traceback.format_exc()[-1500:]

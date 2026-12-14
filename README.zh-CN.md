@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.2.0-beta.6.apk` —— 67.6 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.2.0-beta.7.apk` —— 67.6 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -88,6 +88,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 |---|---|
 | **APK 直解** | 自动识别 Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用包（Unreal `.pak` 仅识别），可读已安装应用或磁盘上的 APK |
 | **模型** | `Mesh` → `.obj`（顶点 / UV / 法线 / 分面），默认关闭：解 `m_CompressedMesh` 比较慢 |
+| **每次导出有回执** | 输出目录里多两个文件：`report.json` 和 `文件清单.txt`。里面有各目录的文件数与字节、耗时、最后 100 条失败日志，还有对每个 `.png/.wav/.obj/.json/.otf/.ttf` 的头部体检（0 字节、假 PNG、坏 WAV 会点名，最多 200 条）。求人帮忙时报错直接贴这个，跑基准时也能拿它做逐文件比对 |
 | **每类独立开关** | 十个勾选框，不打包：贴图、Sprite、音频、FSB5 转 WAV、包内现成媒体、TextAsset、字体、MonoBehaviour、材质、着色器、动画、模型。老的 `misc` / `more` 键照样按原语义展开，beta.5 时期写的脚本不会一调就全关 |
 | **组件** | `MonoBehaviour` → `.json`，走 TypeTree，按真实类名命名（`m_Script` → `MonoScript.m_ClassName`，所以是 `PlayerData_101.json` 而不是 `MonoBehaviour_101.json`）。没有类型树就落 `.bytes` 原始字节，日志会明说 |
 | **材质 / 着色器 / 动画** | `Material`、`AnimationClip` → TypeTree JSON（单数组超过 300 项收成 `{_len, _head}`，5000 条曲线不会写成 40 MB）；`Shader` → 文本就存 `.shader`，DXBC 存 `.dxbc`，其余 `.bin` |
@@ -172,7 +173,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 | 通道 | 长什么样 | versionCode | 在哪 |
 |---|---|---|---|
 | **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
-| **测试版** | `1.2.0-beta.6` | `10200006` | 标着 *Pre-release* 的 release |
+| **测试版** | `1.2.0-beta.7` | `10200007` | 标着 *Pre-release* 的 release |
 | Alpha | 只内部用 | — | 草稿，不发布 |
 
 `versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：
@@ -182,7 +183,7 @@ versionCode = 主*10,000,000 + 次*100,000 + 修订*1,000 + pre
 pre：稳定版 = 999，测试版 = 1..998
 ```
 
-这样 `1.2.0-beta.6` 能覆盖 `1.2.0-beta.5`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.6` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
+这样 `1.2.0-beta.7` 能覆盖 `1.2.0-beta.6`，`1.2.0` 能覆盖任何 `1.2.0-beta.*`，而 `1.2.0-beta.7` 永远盖不掉已经发的 `1.2.0`。版本号带预发布后缀时，界面标题会多一个橙色 `BETA`。
 
 稳定版只在一条 beta 线安静一段时间、没有新 bug 之后才切。必须尽快到稳定用户手里的修复走 `1.1.x`，其余都攒到下一条 beta。
 

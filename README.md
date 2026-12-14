@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.2.0-beta.6.apk` — 67.6 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.2.0-beta.7.apk` — 67.6 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
@@ -88,6 +88,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 |---|---|
 | **APK direct extraction** | Detects Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic packages (Unreal `.pak` recognised, not unpacked), from an installed app or an on-disk APK |
 | **Meshes** | `Mesh` → `.obj` (vertices / UVs / normals / per-submesh faces), optional and off by default because decompressing `m_CompressedMesh` is slow |
+| **Receipt per run** | `report.json` + `文件清单.txt` in the output folder: per-directory file and byte counts, elapsed time, the last 100 failure log lines, and a header check on every `.png/.wav/.obj/.json/.otf/.ttf` (empty files, fake PNGs and broken WAVs are named, up to 200). It is a receipt you can paste when asking for help, and the thing a benchmark can diff |
 | **Every class, its own switch** | Ten checkboxes, nothing bundled: textures, sprites, audio, FSB5→WAV, packaged media, TextAsset, Font, MonoBehaviour, Material, Shader, AnimationClip, Mesh. Old `misc` / `more` keys still expand the same way, so scripts written against beta.5 keep working |
 | **Components** | `MonoBehaviour` → `.json` through the TypeTree, named after the real class (`m_Script` → `MonoScript.m_ClassName`, so you get `PlayerData_101.json`, not `MonoBehaviour_101.json`). No TypeTree → the raw bytes land as `.bytes` and the log says so |
 | **Materials / shaders / clips** | `Material` and `AnimationClip` → TypeTree JSON (arrays over 300 entries collapse to `{_len, _head}` so a 5000-curve clip doesn't write a 40 MB file); `Shader` → the script body as `.shader` when it is text, `.dxbc` when it is DXBC, `.bin` otherwise |
@@ -172,7 +173,7 @@ Versions are semantic, not a build counter. `1.2.3` means: major = incompatible 
 | Channel | Looks like | versionCode | Where |
 |---|---|---|---|
 | **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
-| **Beta** | `1.2.0-beta.6` | `10200006` | releases marked *Pre-release* |
+| **Beta** | `1.2.0-beta.7` | `10200007` | releases marked *Pre-release* |
 | Alpha | internal only | — | drafts, not published |
 
 `versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
@@ -182,7 +183,7 @@ versionCode = MAJOR*10,000,000 + MINOR*100,000 + PATCH*1,000 + pre
 pre = 999 for stable, 1..998 for beta/alpha/rc
 ```
 
-That makes `1.2.0-beta.6` install over `1.2.0-beta.5`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.6` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
+That makes `1.2.0-beta.7` install over `1.2.0-beta.6`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.7` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
 
 Stable builds are cut only when a beta line has been sitting without a new bug for a while. Bugfixes that must reach stable users go out as `1.1.x`; everything else accumulates on the next beta.
 

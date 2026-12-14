@@ -4,6 +4,33 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.7] — 2026-12-14 · beta
+
+A receipt for every run. Until now the output was "完成: 成功 4231" and a folder you had to trust.
+
+### `report.json` + `文件清单.txt`
+Both land in the output folder when a run finishes:
+
+- `report.json` — tool version, source path, elapsed seconds, the ok/skip/fail counters, **per-directory file and byte counts**, the last 100 log lines that mention a failure, and an `integrity` block
+- `文件清单.txt` — one line per product, `bytes<TAB>relative/path`, so `sort`, `awk` and any diff tool can work on it without a JSON parser
+
+### Header check (integrity)
+Every `.png / .wav / .obj / .json / .otf / .ttf` gets its first 16 bytes looked at:
+
+- PNG must start `89 50 4E 47 0D 0A 1A 0A`, WAV must start `RIFF`, fonts must be `OTTO` / `00010000` / `true` / `ttcf`
+- `.json` is parsed if ≤256 KB, `.obj` must contain a vertex or face line
+- zero-byte files count as bad regardless of extension
+
+Silent corruption is exactly what a file-size column cannot show you: a 0-byte `foo.png` and a 2 MB `foo.png` look equally "there" in a folder listing, and only one of them is a texture. Failures are named with path and byte count, up to 200, and the log says `体检: N/M 个产物头部不对` so you do not have to open the JSON to notice.
+
+### Verified
+- clean fixture: 3 files across 2 dirs + root → `files 3, bytes 350`, `by_dir` split correctly, `.progress.json` excluded from both outputs, manifest line is `50<TAB>c.txt`
+- broken fixture: real PNG + empty PNG + fake PNG + real WAV + bad WAV + good JSON + bad JSON → `checked 7, bad 4`, and the four named are exactly empty.png / fake.png / bad.wav / bad.json; the three good ones pass
+- `ast.parse` clean
+
+### Why this and not more features
+I have four things here that were never tested against a real Unity bundle. Adding a fifth would make the pile taller, not the tool better. This release adds no new surface area — it makes the existing surface auditable.
+
 ## [1.2.0-beta.6] — 2026-12-14 · beta
 
 Every asset class is its own checkbox. No more "components / materials / shaders / clips" as one lump.
