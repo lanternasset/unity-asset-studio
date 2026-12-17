@@ -1041,7 +1041,7 @@ if _BACKEND:
 
     if IS_FULL:
         # 9.7 贴图全链: 真 Texture2D 对象 -> 取字节 -> 官方解码 -> PNG -> 挂 mesh -> 校验 GLB。
-        # 以前这条用 _FakeTex 直接返回一张现成 PIL 图, 把"从 Unity 对象取字节"整段跳过,
+        # 以前这条用一个占位纹理类直接返回现成 PIL 图, 把"从 Unity 对象取字节"整段跳过,
         # 于是磁盘 0 张 PNG、挂图 0 个的时候它照样全绿。换成真对象之后,
         # 第一次跑就把 _tex_png_bytes 里 o.read() 必抛 AttributeError 的老坑抓了出来。
         try:

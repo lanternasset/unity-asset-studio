@@ -144,6 +144,5 @@
   "PY_SILENT_EXCEPT|tools/bench_start.py|宽泛 except 静默把异常变成 None/Pass，根因会丢失（典型：image_data 赋值失败伪装成缺流）": 2,
   "PY_SILENT_EXCEPT|tools/texselftest.py|宽泛 except 静默把异常变成 None/Pass，根因会丢失（典型：image_data 赋值失败伪装成缺流）": 1,
   "PY_STREAM_NO_HIT_LOG|img_tool/unity_img_tool.py|_stream_bytes 没有命中层日志，真包出错时无法区分官方/cab/磁盘哪层失败": 1,
-  "PY_ZIP_EXTRACTALL|img_tool/unity_img_tool.py|直接 extractall 可能被包内 ../ 路径穿越写到外部目录": 1,
-  "SELFCHECK_FAKE_TEX|img_tool/selfcheck.py|自检里 _FakeTex 直接返回现成 PIL 图，绕过“从 Unity 对象取字节/真实解码”": 1
+  "PY_ZIP_EXTRACTALL|img_tool/unity_img_tool.py|直接 extractall 可能被包内 ../ 路径穿越写到外部目录": 1
 }
