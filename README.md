@@ -275,7 +275,7 @@ KS=/path/to/uas-release.jks KS_ALIAS=uas KS_PASS=... KEY_PASS=... bash build.sh
 
 ## Legal
 
-This tool only parses file formats; it ships with no game assets. Use it on apps **you own or have purchased**, for personal backup, study or modding. No piracy, no redistribution, no commercial use. The repository and its releases contain no game assets.
+This tool only parses file formats; it ships with no game assets. Use it on apps **you own or have purchased**, for personal backup, study or modding. **Assets you export** may not be redistributed or used commercially; **the software itself** is AGPL-3.0 and does permit commercial use — see below. The repository and its releases contain no game assets.
 
 ## License
 
