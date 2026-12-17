@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Unity 素材导出工具后端 v0.6-test
+Unity 素材导出工具后端
 - 图片: Texture2D / Sprite 导出 PNG
 - 音频: AudioClip 按原始字节落盘 (ogg/wav/m4a/fsb/bin), FSB5 可解码 WAV
 - 断点续跑: 任务目录 .progress.json 记录进度/计数/配置, 进程被杀后重启可从原处接着
@@ -427,14 +427,31 @@ def _scan_project_files(path):
 
 
 def _safe_lib_path(p):
-    """限制文件接口只能读公共存储根下, 防路径穿越。"""
+    """限制文件接口只能读公共存储根下, 防路径穿越与符号链接逃逸。"""
     p = os.path.abspath((p or "").strip())
-    return p if p.startswith(SAFE_ROOT) and os.path.isfile(p) else None
+    if not os.path.isfile(p):
+        return None
+    try:
+        root = os.path.realpath(SAFE_ROOT.rstrip("/") or "/")
+        if os.path.commonpath([root, os.path.realpath(p)]) != root:
+            return None
+    except (OSError, ValueError):
+        return None
+    return p
 
 
 def _safe_lib_dir(p):
+    """限制目录接口只能落在公共存储根下; realpath 后再比, 防符号链接逃逸。"""
     p = os.path.abspath((p or "").strip())
-    return p if p.startswith(SAFE_ROOT) and os.path.isdir(p) else None
+    if not os.path.isdir(p):
+        return None
+    try:
+        root = os.path.realpath(SAFE_ROOT.rstrip("/") or "/")
+        if os.path.commonpath([root, os.path.realpath(p)]) != root:
+            return None
+    except (OSError, ValueError):
+        return None
+    return p
 
 
 def _apk_should_skip(low):
