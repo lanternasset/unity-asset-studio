@@ -216,7 +216,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-mesh"> 模型 Mesh（GLB，带贴图）</label>
-    <label class="chk"><input type="checkbox" id="a-merge" checked> 合并分件（同角色合成一个模型）</label>
+    
   </div>
   <label>性能档位</label>
   <div class="seg" id="speedSegApk">
@@ -225,6 +225,14 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button type="button" data-v="small" onclick="setSpeed('small')">省空间</button>
   </div>
   <div class="speednote" id="speedNoteApk">默认 · 体积与速度平衡</div>
+  <label>贴图分辨率上限</label>
+  <select id="texMaxApk" onchange="setTexMax(this.value)" style="width:100%;margin:0 0 8px;padding:10px 12px;border-radius:10px;background:#1b2430;color:#e6edf3;border:1px solid #2b3644;font:13px -apple-system,system-ui,sans-serif">
+    <option value="0">原图（最清晰，体积最大）</option>
+    <option value="2048">长边 2048 px</option>
+    <option value="1024">长边 1024 px（体积约砍九成）</option>
+    <option value="512">长边 512 px</option>
+  </select>
+
   <button id="a-go" onclick="apkStart()">开始直解</button>
   <div class="status" id="a-status">待开始</div>
   <div class="bar"><i id="a-bar"></i></div>
@@ -274,7 +282,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="mesh"> 模型 Mesh（GLB，带贴图）</label>
-    <label class="chk"><input type="checkbox" id="merge" checked> 合并分件（同角色合成一个模型）</label>
+    
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="adecode"> 音频解码为 WAV（FSB5 → WAV）</label>
@@ -293,6 +301,14 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button type="button" data-v="small" onclick="setSpeed('small')">省空间</button>
   </div>
   <div class="speednote" id="speedNote">默认 · 体积与速度平衡</div>
+  <label>贴图分辨率上限</label>
+  <select id="texMax" onchange="setTexMax(this.value)" style="width:100%;margin:0 0 8px;padding:10px 12px;border-radius:10px;background:#1b2430;color:#e6edf3;border:1px solid #2b3644;font:13px -apple-system,system-ui,sans-serif">
+    <option value="0">原图（最清晰，体积最大）</option>
+    <option value="2048">长边 2048 px</option>
+    <option value="1024">长边 1024 px（体积约砍九成）</option>
+    <option value="512">长边 512 px</option>
+  </select>
+
   <button id="go" onclick="run()">开始导出</button>
   <button id="pauseBtn" class="ghost" style="display:none" onclick="togglePause()">暂停</button>
   <div class="status" id="status">待开始</div>
@@ -504,7 +520,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.22';
+var APP_VER = '1.2.0-beta.27';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1096,6 +1112,16 @@ const SPEED_NOTES = {
 };
 let SPEED = 'normal';
 try{ SPEED = localStorage.getItem('ual_speed') || 'normal'; }catch(e){}
+let TEXMAX = 0;
+try{ TEXMAX = parseInt(localStorage.getItem('ual_texmax') || '0', 10) || 0; }catch(e){}
+function setTexMax(v){
+  TEXMAX = parseInt(v, 10) || 0;
+  try{ localStorage.setItem('ual_texmax', String(TEXMAX)); }catch(e){}
+  ['texMax','texMaxApk'].forEach(function(id){
+    var el = document.getElementById(id);
+    if(el) el.value = String(TEXMAX);
+  });
+}
 if(!SPEED_NOTES[SPEED]) SPEED = 'normal';
 
 function setSpeed(v){
@@ -1136,8 +1162,9 @@ async function run(){
     shader: document.getElementById('shader').checked,
     clip: document.getElementById('clip').checked,
     mesh: document.getElementById('mesh').checked,
-    merge: document.getElementById('merge').checked,
+    merge: false,
     speed: SPEED,
+    tex_max: TEXMAX,
     resume: true
   };
   try{
@@ -1858,9 +1885,10 @@ async function apkStart(){
     shader: document.getElementById('a-shader').checked,
     clip: document.getElementById('a-clip').checked,
     mesh: document.getElementById('a-mesh').checked,
-    merge: document.getElementById('a-merge').checked,
+    merge: false,
     bundle_key: (document.getElementById('a-key') || {}).value || '',
-    speed: SPEED
+    speed: SPEED,
+    tex_max: TEXMAX
   };
   document.getElementById('a-go').disabled = true;
   localLogs.push('──── ' + new Date().toLocaleTimeString('zh-CN',{hour12:false}) + ' 新任务开始 ────');
@@ -2030,6 +2058,11 @@ setInterval(async ()=>{
  "标准": "Balanced",
  "省空间": "Compact",
  "默认 · 体积与速度平衡": "Default · balanced size and speed",
+  "贴图分辨率上限": "Max texture resolution",
+  "原图（最清晰，体积最大）": "Original (sharpest, largest)",
+  "长边 2048 px": "Long side 2048 px",
+  "长边 1024 px（体积约砍九成）": "Long side 1024 px (~90% smaller)",
+  "长边 512 px": "Long side 512 px",
  "PNG 轻度压缩 · 体积约增大 20~50% · 速度约 1.8~2.5 倍": "Light PNG compression · ~20-50% larger files · ~1.8-2.5x faster",
  "PNG 高压缩 · 体积约减小 15~25% · 速度约慢 20%": "Heavy PNG compression · ~15-25% smaller files · ~20% slower",
  "暂停": "Pause",

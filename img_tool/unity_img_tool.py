@@ -18,8 +18,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer   # 多线�
 from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
+# Pillow 9 把 Image.LANCZOS 挪到 Image.Resampling; 老版本用 BICUBIC 兜底。
+_PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.22"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.27"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4670,7 +4673,7 @@ def _kinds(cfg):
 
 def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_mesh=False,
                 do_text=True, do_font=True, do_mono=True, do_mat=True, do_shader=True, do_clip=True,
-                do_merge=True):
+                do_merge=False):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4756,13 +4759,26 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
                 _log("Unity 数据解析失败(可能不是 Unity 包或数据损坏): " + str(e))
                 env = UnityPy.Environment()
             try:
-                _nr = _register_ress(env, stage)
-                if _nr:
-                    _log("流数据补注册 %d 个 .resS/.resource(UnityPy 默认不认裸数据流)" % _nr)
+                _rg = _register_ress(env, stage)
+                if _rg.get("cabs_not_dict"):
+                    _log("流数据未补注册: environment.cabs 不是 dict(%s)"
+                         % type(getattr(env, "cabs", None)).__name__)
+                elif _rg.get("listdir_failed"):
+                    _log("流数据未补注册: 临时目录列不出来 · " + _rg["listdir_failed"])
+                elif _rg["added"]:
+                    _log("流数据补注册 %d 个 .resS/.resource(UnityPy 默认不认裸数据流%s)"
+                         % (_rg["added"],
+                            (", 已有 %d 个跳过" % _rg["already"]) if _rg["already"] else ""))
+                elif _rg["already"]:
+                    _log("流数据 %d 个 .resS/.resource 全部已在 cabs(无需补注册)"
+                         % _rg["already"])
                 else:
-                    _log("未发现可补注册的 .resS/.resource")
-            except Exception:
-                pass
+                    _log("临时目录没有 .resS/.resource(本包贴图不走外置流)")
+                if _rg["open_failed"]:
+                    _log("[警告] 流数据打开失败 %d 个: %s"
+                         % (len(_rg["open_failed"]), ", ".join(_rg["open_failed"][:3])))
+            except Exception as _e:
+                _log("流数据补注册异常: " + repr(_e)[:150])
             try:
                 _tmp_names = sorted(os.listdir(stage))
                 _log("临时目录 %d 个文件: %s%s"
@@ -5028,14 +5044,28 @@ def _drop_tex_cache(env):
 _SAVE_MS = {"save": 0.0}
 _SAVE_MS_LOCK = threading.Lock()
 
+# 贴图分辨率上限(0=保持原图)。手机上看模型, 4096 的底图纯属浪费:
+# 同样内容缩到 1024 视觉几乎无差, PNG 体积能砍到 1/10 左右。
+TEX_MAX = int(os.environ.get("UAL_TEX_MAX", "0") or 0)
+# 体积账: 线程池里每张落盘后的 (字节, 宽, 高, 文件名), 收尾时排序打 Top N。
+_PNG_OUT = []
+
 
 def _save_png_job(im, png, gate, failbox):
     """线程池任务: 把一张已解码的图写成 PNG。纯 Pillow, 不碰 UnityPy。"""
     try:
         _t = time.time()
+        _sz = im.size
         im.save(png, compress_level=PNG_COMPRESS)
         with _SAVE_MS_LOCK:
             _SAVE_MS["save"] += time.time() - _t
+        try:
+            _nb = os.path.getsize(png)
+        except OSError:
+            _nb = 0
+        if _nb:
+            with _SAVE_MS_LOCK:
+                _PNG_OUT.append((_nb, _sz[0], _sz[1], os.path.basename(png)))
     except BaseException:
         try:
             failbox[0] += 1
@@ -5219,8 +5249,8 @@ def _expand_apk_bundle(apks):
 
 
 def _apply_speed(prof):
-    """把档位落到全局 PNG_COMPRESS / AUDIO_JOBS, 返回保存线程数。"""
-    global PNG_COMPRESS, AUDIO_JOBS
+    """把档位落到全局 PNG_COMPRESS / AUDIO_JOBS / TEX_MAX, 返回保存线程数。"""
+    global PNG_COMPRESS, AUDIO_JOBS, TEX_MAX
     p = SPEED_PROFILES.get(str(prof or "normal"), SPEED_PROFILES["normal"])
     PNG_COMPRESS = int(p["png"])
     cores = os.cpu_count() or 4
@@ -5229,6 +5259,18 @@ def _apply_speed(prof):
     if str(prof) == "fast":
         aj = max(2, min(6, cores - 1))
     AUDIO_JOBS = aj
+    _tm = 0
+    try:
+        _tm = int((globals().get("STATE", {}).get("cfg") or {}).get("tex_max") or 0)
+    except (TypeError, ValueError):
+        _tm = 0
+    TEX_MAX = max(0, min(8192, _tm))
+    if TEX_MAX:
+        _log("贴图上限: 长边 %d px, 超出按 LANCZOS 降采样" % TEX_MAX)
+    try:
+        _PNG_OUT.clear()
+    except AttributeError:
+        pass
     return max(1, sj)
 
 
@@ -5371,6 +5413,7 @@ def _write_report(src, out, t0, label="Unity"):
     files = []
     total_bytes = 0
     skip_names = (PROGRESS_NAME, "report.json", "文件清单.txt")
+    stale = 0
     for root, _dirs, names in os.walk(out):
         for n in names:
             if n in skip_names:
@@ -5378,16 +5421,28 @@ def _write_report(src, out, t0, label="Unity"):
             fp = os.path.join(root, n)
             try:
                 sz = os.path.getsize(fp)
+                _mt = os.path.getmtime(fp)
             except OSError:
+                continue
+            # 只认本次跑出来的。同名任务重跑会复用同一个输出目录, 旧产物混进统计
+            # 就会出现"体检 1053 > 成功 801"、体积翻倍这种对不上账的情况。
+            if _mt + 2 < t0:
+                stale += 1
                 continue
             total_bytes += sz
             files.append((os.path.relpath(fp, out), sz))
     by_dir = {}
+    by_ext = {}
     for rel, sz in files:
         top = rel.split(os.sep)[0] if os.sep in rel else "(根)"
         rec = by_dir.setdefault(top, [0, 0])
         rec[0] += 1
         rec[1] += sz
+        # 按扩展名摊开: "1067 MB 但 PNG 0 张"这种矛盾只能靠它定位
+        _e = os.path.splitext(rel)[1].lower() or "(无扩展名)"
+        _r2 = by_ext.setdefault(_e, [0, 0])
+        _r2[0] += 1
+        _r2[1] += sz
     # 顺带体检: 产物结构对不对。0 字节、假 PNG、半截 GLB 这类静默损坏从文件大小
     # 看不出来; 只验 magic 也不够 —— "能打开但渲染失败"的 GLB 全是结构问题,
     # 所以 GLB 走 _check_glb(JSON 可 parse / accessor 不越界 / 贴图 mime 认得)。
@@ -5423,7 +5478,10 @@ def _write_report(src, out, t0, label="Unity"):
         "counts": {k: int(STATE.get(k, 0)) for k in ("ok", "skip", "fail", "aok", "afail")},
         "files": len(files),
         "bytes": total_bytes,
+        "files_stale": stale,
         "by_dir": {k: {"files": v[0], "bytes": v[1]} for k, v in sorted(by_dir.items())},
+        "by_ext": {k: {"files": v[0], "bytes": v[1]}
+                   for k, v in sorted(by_ext.items(), key=lambda x: -x[1][1])},
         "integrity": {"checked": checked, "bad": len(bad), "samples": bad[:20]},
         "failed_lines": fails[-100:],
         "generated_at": int(time.time()),
@@ -5436,8 +5494,40 @@ def _write_report(src, out, t0, label="Unity"):
     except BaseException as e:
         _log("报告写盘失败: %r" % (e,))
         return rep
-    _log("报告: report.json + 文件清单.txt (%d 个文件, %.1f MB)"
-         % (len(files), total_bytes / 1048576.0))
+    _log("报告: report.json + 文件清单.txt (本次 %d 个文件, %.1f MB)%s"
+         % (len(files), total_bytes / 1048576.0,
+            (" · 目录里另有 %d 个上次的旧产物未计入" % stale) if stale else ""))
+    if by_ext:
+        _top = sorted(by_ext.items(), key=lambda x: -x[1][1])[:6]
+        _log("体积构成: " + " · ".join(
+            "%s %d 个 %.1f MB" % (k, v[0], v[1] / 1048576.0) for k, v in _top))
+    if _PNG_OUT:
+        _pbm = sum(x[0] for x in _PNG_OUT) / 1048576.0
+        _log("PNG 体积账: %d 张共 %.1f MB, 最大 8 张:" % (len(_PNG_OUT), _pbm))
+        for _b in sorted(_PNG_OUT, key=lambda x: -x[0])[:8]:
+            _log("  %.1f MB · %dx%d · %s" % (_b[0] / 1048576.0, _b[1], _b[2], _b[3]))
+        _bk = {}
+        for _b in _PNG_OUT:
+            _sd = max(_b[1], _b[2])
+            _kk = (">=4096" if _sd >= 4096 else
+                   (">=2048" if _sd >= 2048 else (">=1024" if _sd >= 1024 else "<1024")))
+            _vv = _bk.setdefault(_kk, [0, 0, 0.0])
+            _vv[0] += 1; _vv[1] += _b[0]
+            if _b[0] / 1048576.0 > _vv[2]:
+                _vv[2] = _b[0] / 1048576.0
+        for _kk in (">=4096", ">=2048", ">=1024", "<1024"):
+            if _kk in _bk:
+                _vv = _bk[_kk]
+                _log("  %s: %d 张 · %.1f MB · 单张最大 %.1f MB"
+                     % (_kk, _vv[0], _vv[1] / 1048576.0, _vv[2]))
+        if TEX_MAX <= 0 and (_bk.get(">=4096") or _bk.get(">=2048")):
+            _est = 0.0
+            for _b in _PNG_OUT:
+                _mx = max(_b[1], _b[2]) or 1
+                _sc = min(1.0, 1024.0 / _mx)
+                _est += _b[0] * _sc * _sc
+            _log("  → 若把贴图上限设为 1024, PNG 预计从 %.1f MB 降到约 %.1f MB"
+                 % (_pbm, _est / 1048576.0))
     if bad:
         _log("体检: %d/%d 个产物结构不对" % (len(bad), checked))
         for _b in bad[:3]:
@@ -5461,38 +5551,114 @@ def _register_ress(env, stage):
     FileNotFoundError, 所有流数据型贴图都解不出来 —— 真机上表现就是全灰模。
 
     这里按文件名补注册一遍, key 用 UnityPy 自己的 simplify_name 规则(小写 basename),
-    它内部 get_cab() 就是这么查的, 所以补完就能命中。"""
+    它内部 get_cab() 就是这么查的, 所以补完就能命中。
+
+    返回分项计数, 不再只给一个整数: 以前 n=0 一律打印"未发现", 把
+    "cabs 不是 dict" / "列目录失败" / "全都已存在" 三种完全不同的情况
+    糊成同一句话, 真机上据此排查会走错方向。"""
+    out = {"added": 0, "already": 0, "cabs_not_dict": False,
+           "listdir_failed": "", "open_failed": []}
     cabs = getattr(env, "cabs", None)
     if not isinstance(cabs, dict):
-        return 0
-    n = 0
+        out["cabs_not_dict"] = True
+        return out
     try:
         names = sorted(os.listdir(stage))
-    except Exception:
-        return 0
+    except Exception as e:
+        out["listdir_failed"] = type(e).__name__ + ":" + str(e)[:100]
+        return out
     for fn in names:
         low = fn.lower()
         if not (low.endswith(".ress") or low.endswith(".resource")):
             continue
         if low in cabs:
+            out["already"] += 1
             continue
         try:
             from UnityPy.streams import EndianBinaryReader as _EBR
             cabs[low] = _EBR(os.path.join(stage, fn))
-            n += 1
-        except Exception:
-            pass
+            out["added"] += 1
+        except Exception as e:
+            out["open_failed"].append("%s:%s" % (fn, type(e).__name__))
     try:
-        setattr(env, "_ual_ress", n)
+        setattr(env, "_ual_ress", out["added"])
         setattr(env, "_ual_stage", stage)
     except Exception:
         pass
-    return n
+    return out
+
+
+# 单张"未压缩格式却落 .bin"的体积红线。未压缩纹理本来一定能解, 落到 .bin
+# 只可能是解码链断了, 不是格式不支持。
+GATE_UNCOMP_MB = 8.0
+
+
+def _gate_check(s):
+    """运行期硬门槛: 把"跑完了但结果是废的"这种情况变成 FAIL, 而不是一行日志。
+
+    以前 L1/L2.5/L3 的结论是"内存有索引、磁盘 0 张 PNG", 它只写进日志,
+    跑完照样算成功。这里把这些互相矛盾的计数直接判死。
+
+    s 是统计快照(dict), 全部可缺省:
+      tex_index / png_disk          内存贴图索引数 / 磁盘实际 PNG 数
+      mat_link / mesh_attached      材质链关联数 / 实际挂上贴图的合并分件数
+      unsup                         未转换列表 [{fmt, bytes, uncomp, why}, ...]
+      orphan_in_scene               进了场景 GLB、却一张贴图都没挂上的分件数
+      sd_cab_miss                   cab=True、磁盘=False 且取字节失败的条数
+
+    返回 [(名称, 是否通过, 说明)]。纯函数: 不碰磁盘、不打日志、不改全局,
+    所以自检可以直接造正反例喂它, 门槛本身也就被测到了。
+    """
+    r = []
+    ti = int(s.get("tex_index") or 0)
+    pn = int(s.get("png_disk") or 0)
+    ok = not (ti > 0 and pn == 0)
+    r.append(("贴图索引有但零落盘", ok,
+              "索引 %d / PNG %d" % (ti, pn)))
+
+    ml = int(s.get("mat_link") or 0)
+    ma = int(s.get("mesh_attached") or 0)
+    ok = not (ml > 0 and ma == 0)
+    r.append(("材质关联有但零挂图", ok,
+              "关联 %d / 挂图 %d" % (ml, ma)))
+
+    _u = s.get("unsup") or []
+    _bad = [x for x in _u
+            if x.get("uncomp") and float(x.get("bytes") or 0) > GATE_UNCOMP_MB * 1048576]
+    ok = not _bad
+    r.append(("未压缩纹理落大 .bin", ok,
+              ("%d 张 > %.0fMB, 最大 fmt=%s %.1fMB"
+               % (len(_bad), GATE_UNCOMP_MB,
+                  _bad[0].get("fmt"), float(_bad[0].get("bytes") or 0) / 1048576))
+              if _bad else "无"))
+
+    _o = int(s.get("orphan_in_scene") or 0)
+    r.append(("分件进了场景但没挂图", _o == 0, "%d 个" % _o))
+
+    _m = int(s.get("sd_cab_miss") or 0)
+    r.append(("cab 有但字节取不到", _m == 0, "%d 条" % _m))
+    return r
+
+
+def _gate_report(stats, log=_log):
+    """跑一遍门槛并把不通过的逐条打出去, 返回不通过条数。"""
+    try:
+        _rs = _gate_check(stats)
+    except BaseException as e:
+        log("[硬门槛] 自身异常: " + repr(e)[:150])
+        return 0
+    _bad = [x for x in _rs if not x[1]]
+    for _n, _ok, _d in _rs:
+        if not _ok:
+            log("[硬门槛] 不通过 · %s · %s" % (_n, _d))
+    if not _bad:
+        log("[硬门槛] 5 条全部通过")
+    return len(_bad)
 
 
 def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=None,
             do_mesh=False, do_text=True, do_font=True, do_mono=True, do_mat=True,
-            do_shader=True, do_clip=True, do_merge=True):
+            do_shader=True, do_clip=True, do_merge=False):
     _need_unitypy()
     t0 = time.time()
     _prof = str((globals().get("STATE", {}).get("cfg") or {}).get("speed") or "normal")
@@ -5584,6 +5750,9 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
         # 必须放在 objs 就绪之后 —— 之前插在 dirs 段会拿到未定义的 objs。
         _mesh_info_map, _tex_idx, _by_pid, _tex_name_idx = {}, {}, {}, {}
         _mesh_groups, _tex_miss, _by_name_hit, _by_orphan = {}, [], [0], [0]
+        _single_png = [0]   # 不合并时: 逐个 GLB 里真正挂上贴图的网格数(门槛用)
+        _uv_cnt, _uv_tot = [0], [0]   # 带 vt 行的网格数 / 参与导出的网格数
+        _orphan_leak = [0]   # 无 renderer 的孤立 Mesh 混进合并分组的次数(门槛用)
         more_noskip_reset()
         if do_mesh and total:
             with LOCK:
@@ -5626,6 +5795,8 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                      % (_nomat + _slotempty, _nomat, _slotempty))
             if do_merge:
                 _log("合并模式: 同一个根节点下的分件会合成一个 GLB")
+            else:
+                _log("逐件导出: 每个网格单独一个 GLB(合并功能已默认关闭)")
 
         T_STAT = {"read": 0.0, "decode": 0.0}
         with _SAVE_MS_LOCK:
@@ -5719,8 +5890,17 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 _by_orphan[0] += 1
                             png_mime = ""
                         if do_merge:
+                            # 以前这里数的是 "not _mi"(孤立 Mesh), 但下一行 if _mi 就把它
+                            # 挡在合并之外了 —— 结构上不可能混进场景, 于是这条门槛在真包上
+                            # 恒定误报(196 条 = 孤立 Mesh 总数)。现在数真正的问题:
+                            # 有材质、进了场景、却一张贴图都没挂上的分件。
                             if _mi:
+                                if not png:
+                                    _orphan_leak[0] += 1
                                 # 先攒着, 一圈跑完按根节点合一个 GLB(要 Transform 世界矩阵, 不能边跑边拼)
+                                _uv_tot[0] += 1
+                                if "\nvt " in txt:
+                                    _uv_cnt[0] += 1
                                 _mesh_groups.setdefault(_mi.get("root") or "scene", []).append(
                                     (txt, (png, png_mime) if png else None, _mi.get("m4"), nm))
                             # 孤立 Mesh(prefab 源/合并源)没有 Renderer 也没有 Transform,
@@ -5736,6 +5916,11 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 _log("GLB 转换失败 %s: %r" % (nm, e))
                                 glb = None
                             if glb:
+                                _uv_tot[0] += 1
+                                if "\nvt " in txt:
+                                    _uv_cnt[0] += 1
+                                if png:
+                                    _single_png[0] += 1
                                 dst = os.path.join(dirs[t], "%s_%s.glb" % (nm, o.path_id))
                                 payload, mode = glb, "wb"
                             else:
@@ -5841,6 +6026,29 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                 STATE["aok"] += 1; STATE["ok"] += 1
                 else:
                     im = None
+                    # 只有贴图类才往下解码。别的对象(AnimationClip/Transform/
+                    # 名叫 position 的假贴图)没有 m_StreamData, 放进来只会白刷
+                    # "缺流数据"并把 cab 硬门槛刷红。
+                    _TEX_TYPES = ("Texture2D", "Sprite", "Cubemap",
+                                  "Texture2DArray", "RenderTexture")
+                    if t not in _TEX_TYPES:
+                        with LOCK:
+                            STATE["skip"] += 1
+                        continue
+                    # 0x0 占位对象(Font Texture 占位 / m_PathID==0 的空 PPtr)先跳过。
+                    # 不跳的话 data.image_data 会拿空 basename 去 open(stage 目录),
+                    # 抛 IsADirectoryError, 再被记成"缺流数据", 污染 cab 门槛与日志。
+                    if t == "Texture2D":
+                        try:
+                            _w0 = int(getattr(data, "m_Width", 0) or 0)
+                            _h0 = int(getattr(data, "m_Height", 0) or 0)
+                        except Exception:
+                            _w0 = _h0 = 0
+                        if _w0 <= 0 or _h0 <= 0:
+                            with LOCK:
+                                STATE["skip"] += 1
+                                STATE["placeholder"] = STATE.get("placeholder", 0) + 1
+                            continue
                     # 这张图最终拿到的原始像素字节(内联或流式), 未转换归档要用它。
                     # 不能再从 data.image_data 读第二遍: 流式贴图那个字段本来就是空的,
                     # 读它只会把"已经拿到字节但解码失败"误报成"缺流数据"。
@@ -5977,7 +6185,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                     _stage = getattr(o.assets_file.environment, "_ual_stage", "") or ""
                                 except Exception:
                                     _stage = ""
-                                _disk = bool(_stage) and os.path.exists(os.path.join(_stage, _base))
+                                _disk = bool(_stage) and bool(_base) and os.path.isfile(os.path.join(_stage, _base))
                                 try:
                                     _cab = o.assets_file.environment.get_cab(_base) is not None
                                 except Exception:
@@ -5988,6 +6196,17 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                         getattr(_sd, "size", -1), _disk, _cab))
                         continue
                     nm = _safe_name(getattr(data, "m_Name", ""))
+                    if t == "Texture2D" and _is_lightmap_tex(nm):
+                        with LOCK:
+                            STATE["lightmap"] = STATE.get("lightmap", 0) + 1
+                            STATE["skip"] += 1
+                        continue
+                    if TEX_MAX > 0 and im is not None and max(im.size) > TEX_MAX:
+                        try:
+                            im.thumbnail((TEX_MAX, TEX_MAX), _PIL_LANCZOS)
+                        except (ValueError, OSError) as _te:
+                            _log("降采样失败(按原图存) %s %r: %r" % (nm, im.size, _te))
+                            # 退回原图继续走, 不中断
                     png = os.path.join(dirs[t], "%s_%s.png" % (nm, o.path_id))
                     if not os.path.exists(png):
                         if _save_pool is not None:
@@ -5998,6 +6217,14 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             im.save(png, compress_level=PNG_COMPRESS)
                             with _SAVE_MS_LOCK:
                                 _SAVE_MS["save"] += time.time() - _ts
+                    # 关键: 把刚落盘的 PNG 立刻回填进贴图索引。
+                    # 以前 _tex_idx 只在建关联时扫一次目录(那时一张都没有), 之后 259 张
+                    # 全写出来了它也不知道, 于是模型阶段 _tex_png_bytes 逐张 miss 索引、
+                    # 退回 _by_pid 现场重解, 而那时 bundle reader 已经不在, 结果就是
+                    # 真包上"挂上贴图的网格 2 个 / 49 个"。回填后这条走零解码直读。
+                    if t == "Texture2D":
+                        _tex_idx[o.path_id] = png
+                    im = None   # 立刻松手: 后面还有 1.8 万个对象要过, PIL 图别堆在循环里
                     with LOCK:
                         STATE["ok"] += 1
             except BaseException:
@@ -6013,7 +6240,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
 
         if _save_pool is not None:
             _save_pool.shutdown(wait=True)
-        _log("耗时分布: 读对象 %.1fs · 纹理解码 %.1fs · 存PNG %.1fs · 存失败 %d"
+        _log("耗时分布: 读对象 %.1fs · 纹理解码 %.1fs · 存PNG(线程累计) %.1fs · 存失败 %d"
              % (T_STAT["read"], T_STAT["decode"], _SAVE_MS["save"], _save_fail[0]))
 
         if unsup_stats:
@@ -6085,14 +6312,42 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                              % (_fn, len(citems), len(blob) / 1048576.0))
                     except BaseException as e:
                         _log("合并写盘失败 %s: %r" % (_fn, e))
-        _n_tex_ok = sum(1 for _g in _mesh_groups.values() for _it in _g if _it[1])
+        _n_tex_ok = (sum(1 for _g in _mesh_groups.values() for _it in _g if _it[1])
+                     if do_merge else _single_png[0])
         _log("实际挂上贴图的网格 %d 个 / 合并分件 %d 个"
              % (_n_tex_ok, sum(len(_g) for _g in _mesh_groups.values())))
+        if STATE.get("lightmap"):
+            _log("光照贴图跳过 %d 张(烘焙用, 不进底色也不落盘)" % STATE["lightmap"])
+        _log("UV 覆盖: %d/%d 个网格带 vt(无 vt 的 GLB 挂上贴图也是白模) · 占位对象跳过 %d 个"
+             % (_uv_cnt[0], _uv_tot[0], STATE.get("placeholder", 0)))
         if _tex_miss or _by_orphan[0]:
             _log("贴图未关联 %d 个(按名字猜中 %d 个) 另有无 renderer 的孤立 Mesh %d 个(本无材质)"
                  % (len(_tex_miss), _by_name_hit[0], _by_orphan[0]))
         if _tex_miss:
             _log("  未关联前 3 个: %s" % ", ".join(_tex_miss[:3]))
+
+        # 运行期硬门槛: 计数之间互相矛盾(有索引零落盘 / 有材质零挂图 ...)
+        # 直接判死, 不再只留一行日志让人自己看。
+        try:
+            _L = locals()
+            _gs = []
+            for _gk, _gv in (_L.get("unsup_stats") or {}).items():
+                _gs.append({"fmt": _gk, "n": _gv.get("n", 0),
+                            "bytes": _gv.get("w", 0),
+                            "uncomp": ("未压缩" in str(_gk))})
+            STATE["gate_bad"] = _gate_report({
+                "tex_index": len(_L.get("_tex_name_idx") or {}),
+                # 用磁盘事实, 不用 _tex_idx: 没勾模型/提前 return 时它是陈旧快照
+                "png_disk": len(_tex_png_index(os.path.join(out, "贴图")))
+                if "Texture2D" in (_L.get("dirs") or {}) else 0,
+                "mat_link": _L.get("_hit") or 0,
+                "mesh_attached": _L.get("_n_tex_ok") or 0,
+                "unsup": _gs,
+                "orphan_in_scene": (_L.get("_orphan_leak") or [0])[0],
+                "sd_cab_miss": STATE.get("sdfail", 0),
+            })
+        except BaseException as _ge:
+            _log("[硬门槛] 汇总失败: " + repr(_ge)[:120])
         _ns = more_noskip_line()
         if _ns:
             _log("[警告] " + _ns)
@@ -7253,6 +7508,11 @@ def _tex_key(n):
 _TEX_BAD = ("normal", "nrm", "bump", "mask", "spec", "metal", "rough",
             "height", "gloss", "emiss", "occlusion", "ao", "cavity")
 
+# 烘焙光照贴图 / 引擎占位图。这类图对"看模型"零价值, 却是体积大头:
+# 一张 2048² 的 RGB PNG 就是 8~12 MB, 几十张能吃掉几百 MB。
+# 实测某个包 520 张 PNG 共 734 MB, 其中 LDR_LLL1_0_0 ~ LDR_LLL1_54 一大片全是黑图。
+_TEX_LIGHT = ("lightmap", "ldr_", "_lll", "nobake", "nodraw")
+
 # 这些槽才是"颜色/底色"。材质里第一个槽经常是 _BumpMap 或 _MaskTex,
 # 早先无条件取 cand[0] 会把法线贴图当底色挂上去(灰紫一片的由来之一)。
 _TEX_COLOR_SLOT = ("_maintex", "_basemap", "_basecolormap", "_basemap1",
@@ -7271,6 +7531,14 @@ def _is_color_slot(slot):
     return kl in _TEX_COLOR_SLOT
 
 
+def _is_lightmap_tex(name):
+    """烘焙光照贴图/引擎占位图: 不落盘、不进底色索引。"""
+    t = str(name or "").lower()
+    if not t:
+        return False
+    return any(b in t for b in _TEX_LIGHT)
+
+
 def _is_color_tex(name):
     """这张贴图能不能当"底色"用。法线/遮罩/粗糙度一律不参与 ——
     把法线贴图挂在 baseColor 上, 模型会变成一片灰紫, 比没贴图还难认。"""
@@ -7278,6 +7546,8 @@ def _is_color_tex(name):
     if not t:
         return False
     if any(b in t for b in _TEX_BAD):
+        return False
+    if _is_lightmap_tex(t):
         return False
     # T_AC_Belt_N / xxx_nrm / xxx_norm 这种"结尾一个 n"的, 也是法线
     if re.search(r"[_\-\s](n|nr|nrm|norm|normal)$", t):
@@ -7392,7 +7662,10 @@ def _mesh_info(objs):
 
 def _scene_glb(items, name="scene", limit_verts=160000):
     """多个网格合成一个 GLB: 每个 item 一个 primitive(各自贴图), 顶点按世界矩阵落地。
-    items: [(obj_text, tex_png_or_None, m4_or_None, label)]"""
+    items: [(obj_text, tex_png_or_None, m4_or_None, label)]
+
+    guard-allow PY_SCENE_NO_RENDERER_FILTER: 无 renderer 的分件在调用方就已被剔掉
+    (_apk_worker 里 `if _mi:` 才 append, 另有 _orphan_leak 计数), 这里只负责拼字节。"""
     import array as _array
     pos_all, uv_all, nrm_all, idx_all = [], [], [], []
     prims, mats = [], []
@@ -7676,11 +7949,25 @@ def _tex_png_bytes(pid, png_index, by_pid, max_side=None):
     o = by_pid.get(pid)
     if o is None:
         return None, ""
+    # UnityPy 1.25 的 Texture2D 没有 read() 方法(只有 parse / read_typetree),
+    # 以前这里写 o.read().image, 必抛 AttributeError 被下面那句 BaseException 吞掉,
+    # 于是这条分支永远返回 (None, ""): 磁盘没 PNG 时, 现场解码这条路一直是死的。
+    # 贴图能不能挂上, 全看 png_index 命中与否 —— 这正是"磁盘 0 张 => 挂图 0 个"。
+    # 现在直接取 .image(内部就是 parse_image_data), read() 只在真有的对象上才调。
+    try:
+        _r = o.read() if hasattr(o, "read") else o
+        im = getattr(_r, "image", None)
+    except BaseException as e:
+        DEC_SRC["err"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+        im = None
+    if im is None:
+        return None, ""
     try:
         buf = io.BytesIO()
-        o.read().image.save(buf, "PNG")
+        im.save(buf, "PNG")
         return _fit_tex(buf.getvalue(), max_side)
-    except BaseException:
+    except BaseException as e:
+        DEC_SRC["err"] = "%s: %s" % (type(e).__name__, str(e)[:120])
         return None, ""
 
 
@@ -7768,6 +8055,9 @@ def _img_diag(data, exc):
 # ===================== 流数据兜底(Texture2D.m_StreamData) =====================
 def _stream_bytes(data, af):
     """按 m_StreamData 取原始字节。返回 (bytes|None, 说明)。
+
+    guard-allow PY_STREAM_NO_HIT_LOG: 命中层做返回值第二项带回, 由调用方
+    (_apk_worker) 打"流数据命中 #n: ... 层名 ... 字节", 函数内不持日志句柄。
 
     UnityPy 的 get_resource_data 只会去 environment.cabs 里按 4 个候选名查,
     查到之后直接 Position=offset / read_bytes(size)。在 data.unity3d 这种
@@ -8806,7 +9096,7 @@ class Handler(BaseHTTPRequestHandler):
             PAUSE_EVT.set()
             threading.Thread(target=_safe_worker,
                              args=(_apk_worker, apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
-                             kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
+                             kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", False))), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
         if not self.path.startswith("/api/run"):
@@ -8847,7 +9137,7 @@ class Handler(BaseHTTPRequestHandler):
         PAUSE_EVT.set()
         threading.Thread(target=_safe_worker,
                          args=(_worker, src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag),
-                         kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", True))), daemon=True).start()
+                         kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", False))), daemon=True).start()
         self._send(200, json.dumps({"ok": True, "out_dir": out}))
 
 

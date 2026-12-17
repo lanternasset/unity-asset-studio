@@ -4,6 +4,59 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.27] - 2026-12-17
+
+五版连发，主线只有一条：**真包上的白模和体积究竟是怎么回事**。测试包是
+`com.sanaesanta.pusutto`（Unity/IL2CPP，18983 对象 / 245 网格），每一版都在真机上跑完全流程。
+
+### beta.23 — 找到「贴图 0 张」的真断点
+
+`_tex_png_bytes` 里写的是 `o.read().image`，而 UnityPy 1.25 的 `Texture2D` 根本没有 `read()`
+（`read()` 在 `ObjectReader` 上）。`AttributeError` 被外层 `except` 吞掉，by_pid 现场解码这条路
+**从来没有返回过一个字节**。改成 `o.read() if hasattr(o, "read") else o`。
+
+同一版接进 `tools/code_guard.py`：打包前静态扫描、出包后 `--apk/--expected-md5/--expected-size`、
+真机 `--dynamic` 三模式，任何 FAIL 直接 `exit 3` 不出包。首跑 FAIL=86，暴露出脚本自身 6 类问题
+（打包形态下后端藏在 `runtime.zip` 里，一致性检查永远是 WARN），修完新增项归零。
+自检 47→54 项，第 40 项把 `_FakeTex` 换成真的 `UnityPy.classes.Texture2D` 全参构造——
+正是这一改把上面那个 `o.read()` 立刻抓了出来。
+
+### beta.24 — 259 张 PNG 写出了，索引还是空的
+
+`_tex_idx` 只在建关联时扫一次输出目录，那时目录是空的；之后 259 张 PNG 全部落盘，索引一个字都没回填。
+到模型阶段逐张 miss，退回 by_pid 现场重解，而那时 bundle reader 已经关了——真包上挂图 2/49。
+现在每落一张立刻回填，并且导出后重扫磁盘。同时删掉合并模型功能（一律逐件导出），新增 UV 覆盖日志。
+修后 **245 个网格里 157 个挂上图**，有材质的 158 个中了 157 个。
+
+### beta.25 — 报告里混着上一次的旧账
+
+输出目录按游戏名建，重跑复用，于是 `1067 MB` 里混着上一次的产物，出现「体检 1053 > 成功 801」。
+`_write_report` 加 `mtime + 2 < t0` 过滤，只统计本次，另给 `files_stale` 字段和一行说明。
+
+### beta.26 — 排除烘焙光照贴图（一次判断错误）
+
+`LDR_LLL1_*` 那一大片全黑图是 Unity 的 Lightmap，加进跳过名单。**结果只省了 12 MB**
+（734.3 → 722.1 MB，112 张），因为这个包的 lightmap 都是 256/512 的小图。
+「黑图必然是体积大头」这个假设是错的；这一版主要价值是把它证伪，顺带修掉空 basename
+让 `os.path.exists()` 对着 stage 目录返回 True 的误判。
+
+### beta.27 — 把体积账摊开，选择权交出去
+
+722 MB 不是压缩问题而是分辨率问题（408 张平均 1.77 MB，大量 2048²/4096² 底图）。
+新增「贴图分辨率上限」下拉（原图 / 2048 / 1024 / 512，记在 localStorage，默认原图不改变既有行为），
+超出时解码后用 LANCZOS 降采样。报告新增 PNG 体积账：最大 8 张的真名 + 尺寸 + MB、
+按 `>=4096 / >=2048 / >=1024 / <1024` 分档、以及「若设 1024 预计降到约 X MB」的估算。
+
+同时修掉反复刷屏的 `缺流数据#1: position`：`else` 分支原来对所有非 Mesh/音频/字体对象都走贴图解码，
+现在加类型白名单（Texture2D / Sprite / Cubemap / Texture2DArray / RenderTexture），非贴图对象直接跳过。
+
+### 已知未修
+
+- `AmeKnit_Clothes_572` / `AmeKnit_Hat_573` 导出纯荧光绿、`AmeParka_normal` / `Body_576` 纯白，
+  疑似材质槽为空后按名字猜图挂错，待真机日志定位。
+- 单件 GLB 不带 Transform：`_mesh_glb()` 不吃 `m_LocalScale`，`Body_576` 导出尺寸 371×527×259
+  （正常件都在 0.1~1.0），需要读父级 Transform 才能修正。
+
 ## [1.2.0-beta.22] - 2026-12-15
 
 ### 自检从"证明能跑"改成"证明能抓错"

@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
     // ================= 内置运行时（不依赖 Termux）=================
 
     /** 运行时版本戳：升级内置 Python/依赖时改这里，App 会自动重解压。 */
-    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r43";
+    private static final String RT_STAMP = "py314-pillow13-ffmpeg-r48";
 
     private volatile boolean rtReady = false;
     private volatile boolean backendStarting = false;
@@ -202,7 +202,8 @@ public class MainActivity extends Activity {
                 File stamp = new File(dir, ".stamp");
                 if (!stamp.exists() || !RT_STAMP.equals(readSmall(stamp))) {
                     runOnUiThread(new Runnable() { public void run() {
-                        toast("首次启动：正在展开内置运行时，约 10~30 秒");
+                        toast(L("首次启动：正在展开内置运行时，约 10~30 秒",
+                          "First launch: unpacking the built-in runtime, about 10-30s"));
                     }});
                     deleteTree(dir);
                     if (!dir.mkdirs() && !dir.isDirectory()) throw new RuntimeException("无法创建 " + dir);
@@ -224,10 +225,11 @@ public class MainActivity extends Activity {
                 final boolean backendUp = up;
                 runOnUiThread(new Runnable() { public void run() {
                     hideOverlay();
-                    if (!backendUp) toast("后端 20 秒未就绪: 看「启动日志」，或杀掉重开");
+                    if (!backendUp) toast(L("后端 20 秒未就绪: 看「启动日志」，或杀掉重开",
+                        "Backend not ready in 20s: check Start Log, or kill and reopen"));
                 }});
             } catch (final Throwable e) {
-                runOnUiThread(new Runnable() { public void run() { hideOverlay(); toast("运行时异常: " + e); } });
+                runOnUiThread(new Runnable() { public void run() { hideOverlay(); toast(L("运行时异常: ", "Runtime error: ") + e); } });
             }
         }}).start();
     }
@@ -567,7 +569,8 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == REQ_TERMUX_PERM && res.length > 0
                 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            toast("已获得 Termux 命令权限，点「启动后端」试试");
+            toast(L("已获得 Termux 命令权限，点「启动后端」试试",
+                  "Termux permission granted - tap Start Backend"));
         }
     }
 
@@ -657,7 +660,8 @@ public class MainActivity extends Activity {
             if (data.getData() != null) {
                 String p = resolvePath(data.getData());
                 if (p == null) {
-                    toast("取不到该 APK 的真实路径，请手动填写或改用「扫描手机里的 APK」");
+                    toast(L("取不到该 APK 的真实路径，请手动填写或改用「扫描手机里的 APK」",
+                    "Cannot resolve the real path of this APK - type it or use Scan APK"));
                 } else {
                     callback("onPickedApk", jsonStr(p));
                 }
@@ -821,7 +825,7 @@ public class MainActivity extends Activity {
     private void shareFile(String path) {
         try {
             File f = new File(path);
-            if (!f.exists()) { toast("文件不存在"); return; }
+            if (!f.exists()) { toast(L("文件不存在", "File not found")); return; }
             Uri uri = new Uri.Builder()
                     .scheme("content")
                     .authority(ShareProvider.AUTHORITY)
@@ -834,7 +838,7 @@ public class MainActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "分享素材"));
         } catch (Exception e) {
-            toast("分享失败: " + e.getMessage());
+            toast(L("分享失败: ", "Share failed: ") + e.getMessage());
         }
     }
 
@@ -842,7 +846,7 @@ public class MainActivity extends Activity {
     private void saveToGallery(String path) {
         try {
             File src = new File(path);
-            if (!src.exists()) { toast("文件不存在"); return; }
+            if (!src.exists()) { toast(L("文件不存在", "File not found")); return; }
             String mime = mimeOf(path);
             Uri base;
             String dir;
@@ -863,7 +867,7 @@ public class MainActivity extends Activity {
                 v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
             }
             Uri out = getContentResolver().insert(base, v);
-            if (out == null) { toast("保存失败: 无法创建条目"); return; }
+            if (out == null) { toast(L("保存失败: 无法创建条目", "Save failed: cannot create entry")); return; }
             InputStream in = new FileInputStream(src);
             OutputStream o = getContentResolver().openOutputStream(out);
             byte[] buf = new byte[65536];
@@ -874,9 +878,9 @@ public class MainActivity extends Activity {
                 in.close();
                 o.close();
             }
-            toast("已保存到相册");
+            toast(L("已保存到相册", "Saved to gallery"));
         } catch (Exception e) {
-            toast("保存失败: " + e.getMessage());
+            toast(L("保存失败: ", "Save failed: ") + e.getMessage());
         }
     }
 
@@ -1062,7 +1066,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openAllFilesSettings() {
             runOnUiThread(new Runnable() { public void run() {
-                if (Build.VERSION.SDK_INT < 30) { toast("Android 11 以下默认已可写公共存储"); return; }
+                if (Build.VERSION.SDK_INT < 30) { toast(L("Android 11 以下默认已可写公共存储",
+                    "Below Android 11, public storage is writable by default")); return; }
                 try {
                     startActivity(new Intent(
                             android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,

@@ -115,7 +115,9 @@ PLAN = [
     ("容器识别", 0.10), ("RPG 密钥反推", 0.10), ("素材库规则", 0.05),
     ("贴图全链", 0.25), ("路径安全", 0.05), ("断点续跑", 0.05),
     ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05), ("贴图解链", 0.05),
-    ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02), ("兜底注入", 0.12),
+    ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02),
+    ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
+    ("兜底注入", 0.12),
 ]
 
 _T_START = time.time()
@@ -131,13 +133,23 @@ def _plan_left(idx):
     return sum(c for _, c in rest)
 
 
-def say(state, name, detail=""):
+EXTRA = {}      # name -> {exp, act, etype, stack}：失败时留证据，别只留一句话
+NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
+    "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
+    "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
+}
+
+
+def say(state, name, detail="", exp=None, act=None, etype=None, stack=None):
     """记一项结果，顺带记这一项花了多少毫秒（导出 JSON 时带上）。
 
     full 档在行首带 序号/总数 与 已用/剩余, 让 40 多项的长跑有进度感;
     剩余时间按"实际已用 / 基准已用"的比例放大 —— 手机比 x86 慢几倍,
     静态数字会一直不准, 这样至少是跟着真实速率走的。"""
     now = time.time()
+    if exp is not None or act is not None or etype or stack:
+        EXTRA[name] = {"expected": exp, "actual": act,
+                       "error_type": etype, "stack": stack}
     RESULT.append((state, name, detail, int((now - _T_LAST[0]) * 1000)))
     _T_LAST[0] = now
     idx = _PI[0]
@@ -756,11 +768,14 @@ if _BACKEND:
             pass
         _e14 = _E14()
         _e14.cabs = {}
-        assert U._register_ress(_e14, _st) == 1, "应注册 1 个"
+        _r14a = U._register_ress(_e14, _st)
+        assert _r14a["added"] == 1, "应注册 1 个: %r" % (_r14a,)
         _k = "globalgamemanagers.assets.ress"
         assert _k in _e14.cabs, "key 不符合 simplify_name 规则: %r" % (list(_e14.cabs),)
         assert "data.unity3d" not in _e14.cabs, "非流数据文件也被注册了"
-        assert U._register_ress(_e14, _st) == 0, "二次调用没去重"
+        _r14b = U._register_ress(_e14, _st)
+        assert _r14b["added"] == 0 and _r14b["already"] == 1, \
+            "二次调用没去重: %r" % (_r14b,)
         _e14.cabs[_k].Position = 0
         assert _e14.cabs[_k].read_bytes(8) == b"\x00" * 8, "注册进去读不出字节"
         say("PASS", "流数据注册", "裸 .resS 按小写 basename 补进 cabs · 幂等 · 能按 offset 读出字节")
@@ -1025,40 +1040,74 @@ if _BACKEND:
             say("FAIL", "素材库规则", repr(e)[:200])
 
     if IS_FULL:
-        # 9.7 贴图全链: mock 一个 Texture2D -> PNG -> 挂到 mesh -> 校验 GLB 里真有贴图。
-        # 这条能抓住"贴图关联修好了但字节取不到"这种断在半路的情况。
+        # 9.7 贴图全链: 真 Texture2D 对象 -> 取字节 -> 官方解码 -> PNG -> 挂 mesh -> 校验 GLB。
+        # 以前这条用 _FakeTex 直接返回一张现成 PIL 图, 把"从 Unity 对象取字节"整段跳过,
+        # 于是磁盘 0 张 PNG、挂图 0 个的时候它照样全绿。换成真对象之后,
+        # 第一次跑就把 _tex_png_bytes 里 o.read() 必抛 AttributeError 的老坑抓了出来。
         try:
             from PIL import Image as _Im7
-            class _FakeTex(object):
-                def __init__(self, im):
-                    self._im = im
-                def read(self):
-                    return self
-                @property
-                def image(self):
-                    return self._im
-            _im7 = _Im7.new("RGBA", (48, 32), (200, 40, 60, 255))
-            _png7, _mime7 = U._tex_png_bytes(777, {}, {777: _FakeTex(_im7)})
-            assert _png7 and _png7[:8] == b"\x89PNG\r\n\x1a\n", "取不到 PNG 字节"
+            import struct as _S7
+            import json as _J7
+            _T7 = U.UnityPy.classes.Texture2D
+            _G7 = U.UnityPy.classes.GLTextureSettings
+            _W7, _H7 = 8, 6
+            _raw7 = bytearray()
+            for _y in range(_H7):
+                for _x in range(_W7):
+                    _raw7 += bytearray([_x * 30, _y * 40, 7, 255])
+            _raw7 = bytes(_raw7)
+            _tex7 = _T7(image_data=_raw7, m_CompleteImageSize=len(_raw7),
+                        m_Height=_H7, m_ImageCount=1, m_IsReadable=False,
+                        m_LightmapFormat=0, m_Name="sc7_full", m_TextureDimension=2,
+                        m_TextureFormat=4, m_TextureSettings=_G7(1, 1, 0.0), m_Width=_W7)
+            # image_data 到底是不是只读 property: 结论要写进证据, 不能靠推理。
+            _ro7 = isinstance(getattr(_T7, "image_data", None), property)
+            try:
+                # guard-allow PY_READONLY_IMAGE_DATA: 这里就是故意赋值去测"可写还是只读"
+                _tex7.image_data = _raw7
+                _wr7 = "可写"
+            except AttributeError as _e:
+                _wr7 = "只读(%s)" % (_e,)
+            _png7, _mime7 = U._tex_png_bytes(777, {}, {777: _tex7})
+            assert _png7 and _png7[:8] == b"\x89PNG\r\n\x1a\n", \
+                "真 Texture2D 取不到 PNG 字节(现场解码这条路是死的)"
+            _im7 = _Im7.open(__import__("io").BytesIO(_png7)).convert("RGBA")
+            assert _im7.size == (_W7, _H7), "PNG 尺寸不对: %r" % (_im7.size,)
+            # Unity 首行在底部, 解码后会翻转: 图上的 (x,y) 对应原始 (x, H-1-y)
+            assert _im7.getpixel((0, 0))[:3] == (0, (_H7 - 1) * 40, 7), \
+                "左上角像素不对(翻转或解码错): %r" % (_im7.getpixel((0, 0)),)
+            assert _im7.getpixel((_W7 - 1, _H7 - 1))[:3] == ((_W7 - 1) * 30, 0, 7), \
+                "右下角像素不对: %r" % (_im7.getpixel((_W7 - 1, _H7 - 1)),)
             _obj7 = ("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\n"
                      "f 1/1 2/2 3/3")
             _glb7 = U._mesh_glb(_obj7, "texmesh", _png7, _mime7)
             assert _glb7, "带贴图的 GLB 没产出"
             _ok7, _why7 = U._check_glb(_glb7, len(_glb7))
             assert _ok7, "结构校验没过: %s" % (_why7,)
-            import struct as _S7
-            import json as _J7
             _jl7 = _S7.unpack("<I", _glb7[12:16])[0]
             _gj7 = _J7.loads(_glb7[20:20 + _jl7])
             assert _gj7.get("images") and _gj7.get("textures"), "GLB 里没有 image/texture"
             _mt7 = _gj7["materials"][0]["pbrMetallicRoughness"]
             assert _mt7.get("baseColorTexture"), "材质没挂 baseColorTexture"
             assert _gj7["images"][0]["mimeType"] == "image/png", "mime 不对"
-            say("PASS", "贴图全链", "mock Texture2D → PNG → GLB · image/texture/material 都在 · 结构校验通过")
+            _bv7 = _gj7["bufferViews"][_gj7["images"][0]["bufferView"]]
+            assert int(_bv7["byteLength"]) == len(_png7), \
+                "GLB 里嵌的图片字节数不对: %s != %s" % (_bv7.get("byteLength"), len(_png7))
+            say("PASS", "贴图全链",
+                "真 Texture2D(%dx%d) -> 取字节 -> 官方解码 -> PNG(%d B) -> GLB 挂图 · "
+                "像素四角校验 · image_data=%s%s"
+                % (_W7, _H7, len(_png7), _wr7,
+                   " · property=%s" % _ro7))
         except AssertionError as e:
-            say("FAIL", "贴图全链", str(e))
+            _ds7 = getattr(U, "DEC_SRC", {}) or {}
+            say("FAIL", "贴图全链", "%s · 解码路=%s%s"
+                % (e, _ds7.get("src") or "-",
+                   (" (%s)" % _ds7["err"]) if _ds7.get("err") else ""),
+                etype=type(e).__name__, stack=__import__("traceback").format_exc())
         except Exception as e:
-            say("FAIL", "贴图全链", repr(e)[:200])
+            import traceback as _tb7
+            say("FAIL", "贴图全链", repr(e)[:300], etype=type(e).__name__,
+                stack=_tb7.format_exc())
 
     if IS_FULL:
         # 9.8 路径与文件名安全
@@ -1514,6 +1563,172 @@ if _BACKEND:
         except Exception as e:
             say("FAIL", "静默点基线", repr(e)[:200])
 
+        # 9.19 贴图扩展直解: 绕开 UnityPy 直接打 texture2ddecoder 本身。
+        # 9.14 验的是"UnityPy 的装配对不对", 这一项验的是"那个 C 扩展本身能不能解",
+        # 两者任一坏掉贴图都是黑的, 但排查方向完全不同, 必须分开报。
+        try:
+            import texture2ddecoder as _t2d
+            # 4x4 BC1 块: color0=纯红(0xF800), color1=蓝(0x001F), 索引全 0 -> 整块红
+            _blk = bytes(bytearray([0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0]))
+            _out = _t2d.decode_bc1(_blk, 4, 4)
+            _px = bytes(_out[:4])
+            # texture2ddecoder 输出是 BGRA, 纯红 = B0 G0 R255 A255
+            assert _px == b"\x00\x00\xff\xff", \
+                "BC1 解出的首像素不对: %r (BGRA 纯红应为 0000ffff)" % (_px,)
+            assert len(_out) == 4 * 4 * 4, "输出长度不对: %d" % (len(_out),)
+            say("PASS", "贴图扩展直解",
+                "texture2ddecoder.decode_bc1 直解 4x4 已知块 · 像素 ff0000ff · %d 字节"
+                % (len(_out),))
+        except AssertionError as e:
+            say("FAIL", "贴图扩展直解", str(e), etype="AssertionError")
+        except Exception as e:
+            import traceback as _tb19
+            say("FAIL", "贴图扩展直解",
+                repr(e)[:200] + " (扩展本身不可用, 与 UnityPy 装配无关)",
+                etype=type(e).__name__, stack=_tb19.format_exc())
+
+        # 9.20 外置流数据夹具: 手搓一个合法 UnityFS(v6) 包, 里面挂 .resS entry,
+        # 真正走一遍 UnityPy.load -> env -> _stream_bytes / _register_ress / get_cab。
+        # 之前 9.13 用的是内存 EndianBinaryReader, 测的是"取字节的算法";
+        # 这一项测的是"UnityPy 把 bundle 展开后, 我们还能不能摸到那个 entry"。
+        try:
+            import struct as _S20
+            import tempfile as _T20
+
+            def _c20(s):
+                return s.encode("utf-8") + b"\0"
+
+            def _mkb20(entries, ver="5.x.x", rev="2021.3.0f1"):
+                data = b""
+                nodes = []
+                for nm, blob in entries:
+                    nodes.append((len(data), len(blob), nm))
+                    data += blob
+                bi = b"\0" * 16  # hash, 不校验但必须占位
+                bi += _S20.pack(">i", 1) + _S20.pack(">IIH", len(data), len(data), 0)
+                bi += _S20.pack(">i", len(nodes))
+                for off, size, nm in nodes:
+                    bi += _S20.pack(">qqI", off, size, 0x04) + _c20(nm)
+                hdr = (b"UnityFS\0" + _S20.pack(">I", 6) + _c20(ver) + _c20(rev)
+                       + _S20.pack(">q", 0) + _S20.pack(">III", len(bi), len(bi), 0) + bi)
+                out = bytearray(hdr + data)
+                _S20.pack_into(">q", out, len(b"UnityFS\0") + 4 + len(_c20(ver))
+                               + len(_c20(rev)), len(out))
+                return bytes(out)
+
+            _blob20 = bytes(bytearray((i * 37 + 11) & 0xFF for i in range(8192)))
+            _pk20 = _mkb20([("CAB-t.scene", b"\x00" * 32),
+                            ("CAB-t.resS", _blob20)])
+            _d20 = _T20.mkdtemp(prefix="ual_sc20_")
+            _fp20 = os.path.join(_d20, "probe.unity3d")
+            with open(_fp20, "wb") as _f:
+                _f.write(_pk20)
+            _env20 = U.UnityPy.load(_fp20)
+            _names20 = []
+            for _fn20, _fo20 in list(getattr(_env20, "files", {}).items()):
+                _sub20 = getattr(_fo20, "files", None)
+                if isinstance(_sub20, dict):
+                    _names20 = list(_sub20.keys())
+            assert any("resS" in str(n) or "ress" in str(n).lower() for n in _names20), \
+                "bundle 展开后看不到 .resS entry: %r" % (_names20,)
+
+            class _SD20(object):
+                path = "archive:/CAB-t/CAB-t.resS"
+                offset = 0
+                size = len(_blob20)
+
+            class _D20(object):
+                m_StreamData = _SD20()
+                m_Width = 8
+                m_Height = 8
+                m_TextureFormat = 4
+                m_Name = "sc20_bundle"
+                m_PlatformBlob = None
+
+            class _AF20(object):
+                def __init__(self, env):
+                    self.environment = env
+
+                def load_dependencies(self, names):
+                    pass
+
+            _b20, _w20 = U._stream_bytes(_D20(), _AF20(_env20))
+            assert _b20 is not None, "bundle 内 .resS 取不到字节: %s" % (_w20,)
+            assert len(_b20) == len(_blob20), "取到的长度不对: %d != %d" % (len(_b20), len(_blob20))
+            assert _b20 == _blob20, "取到的内容不对"
+
+            # 裸 .resS 补注册: 四种返回必须能分开, 不能再糊成一句"未发现"
+            _st20 = _T20.mkdtemp(prefix="ual_sc20r_")
+            with open(os.path.join(_st20, "sharedassets0.assets.resS"), "wb") as _f:
+                _f.write(_blob20)
+            _env20.cabs.clear()
+            _r1 = U._register_ress(_env20, _st20)
+            assert _r1["added"] == 1, "没补注册: %r" % (_r1,)
+            _r2 = U._register_ress(_env20, _st20)
+            assert _r2["added"] == 0 and _r2["already"] == 1, "二次调用没记 already: %r" % (_r2,)
+            assert "sharedassets0.assets.ress" in _env20.cabs, "key 不是小写 basename"
+            class _E20(object):
+                cabs = []
+            _r3 = U._register_ress(_E20(), _st20)
+            assert _r3["cabs_not_dict"] and _r3["added"] == 0, "cabs 非 dict 没被区分: %r" % (_r3,)
+            _r4 = U._register_ress(_env20, os.path.join(_st20, "no_such_dir"))
+            assert _r4["listdir_failed"], "列目录失败没被区分: %r" % (_r4,)
+            assert _env20.get_cab("sharedassets0.assets.resS") is not None, "get_cab 命中不了"
+            import shutil as _sh20
+            for _x in (_d20, _st20):
+                try:
+                    _sh20.rmtree(_x, ignore_errors=True)
+                except BaseException:
+                    pass
+            say("PASS", "外置流数据夹具",
+                "真 UnityFS(v6) 包 · %d B .resS 从 bundle entry 取回一致 · "
+                "注册 added/already/cabs_not_dict/listdir_failed 四种可分 · get_cab 命中"
+                % (len(_blob20),))
+        except AssertionError as e:
+            say("FAIL", "外置流数据夹具", str(e)[:300], etype="AssertionError")
+        except Exception as e:
+            import traceback as _tb20
+            say("FAIL", "外置流数据夹具", repr(e)[:300], etype=type(e).__name__,
+                stack=_tb20.format_exc())
+
+        # 9.21 贴图硬门槛: 门槛本身也要被测。正例全过, 五条反例必须各自翻红,
+        # 否则门槛只是写给人看的注释, 真出问题时照样不响。
+        try:
+            _ok21 = {"tex_index": 12, "png_disk": 12, "mat_link": 9, "mesh_attached": 7,
+                     "unsup": [{"fmt": "ETC2", "bytes": 3 << 20, "uncomp": False}],
+                     "orphan_in_scene": 0, "sd_cab_miss": 0}
+            _r21 = U._gate_check(_ok21)
+            assert len(_r21) == 5, "门槛条数不对: %d" % (len(_r21),)
+            assert all(x[1] for x in _r21), "正例被判红: %r" % ([x for x in _r21 if not x[1]],)
+            assert U._gate_report(_ok21, log=lambda *a, **k: None) == 0, "正例不该有失败条数"
+
+            _cases21 = [
+                ("贴图索引有但零落盘", dict(_ok21, tex_index=12, png_disk=0)),
+                ("材质关联有但零挂图", dict(_ok21, mat_link=48, mesh_attached=0)),
+                ("未压缩纹理落大 .bin",
+                 dict(_ok21, unsup=[{"fmt": "VRAM未压缩", "bytes": 34 << 20, "uncomp": True}])),
+                ("分件进了场景但没挂图", dict(_ok21, orphan_in_scene=196)),
+                ("cab 有但字节取不到", dict(_ok21, sd_cab_miss=5)),
+            ]
+            _hit21 = []
+            for _want, _st21 in _cases21:
+                _rr = [x for x in U._gate_check(_st21) if not x[1]]
+                assert len(_rr) == 1, "%s 应只红 1 条, 实际 %r" % (_want, [x[0] for x in _rr])
+                assert _rr[0][0] == _want, "红错条: %s != %s" % (_rr[0][0], _want)
+                _hit21.append(_want)
+            # 边界: 未压缩但没超红线不该红; 未压缩标记缺失也不该乱红
+            _edge = U._gate_check(dict(_ok21, unsup=[
+                {"fmt": "VRAM未压缩", "bytes": 7 << 20, "uncomp": True}]))
+            assert all(x[1] for x in _edge), "7MB 未压缩也判红了(红线是 8MB)"
+            say("PASS", "贴图硬门槛",
+                "5 条门槛 · 正例全过 · 5 组反例各自只红对应那条 · 8MB 红线边界正确")
+        except AssertionError as e:
+            say("FAIL", "贴图硬门槛", str(e)[:300], etype="AssertionError")
+        except Exception as e:
+            import traceback as _tb21
+            say("FAIL", "贴图硬门槛", repr(e)[:300], etype=type(e).__name__,
+                stack=_tb21.format_exc())
+
         # 9.18 兜底注入: 把 archspec 藏起来, 验证三层兜底真能把官方解码路径救回来。
         # 这是对 beta.20 事故的直接回归 —— 当时没有这层, 43 项全绿而贴图全灭。
         try:
@@ -1551,6 +1766,15 @@ _expect = len(PLAN) if IS_FULL else QUICK_N
 if _PI[0] != _expect:
     print("[WARN] 清单写的是 %d 项, 实际跑了 %d 项 —— PLAN 和代码不同步, 预计时间会偏"
           % (_expect, _PI[0]), flush=True)
+# 关键项禁止 SKIP: 跳过等于没验, 而这几项正是过去出过事故的地方。
+_downgraded = []
+for _i, _r in enumerate(RESULT):
+    if _r[0] == "SKIP" and _r[1] in NOKIP:
+        _downgraded.append(_r[1])
+        RESULT[_i] = ("FAIL", _r[1], "关键项不允许 SKIP: " + (_r[2] or "-"), _r[3])
+if _downgraded:
+    print("[WARN] 关键项被跳过, 按 FAIL 计: " + ", ".join(_downgraded), flush=True)
+
 bad = [r for r in RESULT if r[0] == "FAIL"]
 n_pass = len([r for r in RESULT if r[0] == "PASS"])
 n_skip = len([r for r in RESULT if r[0] == "SKIP"])
@@ -1580,7 +1804,9 @@ try:
         "total_ms": _total_ms,
         "pass": n_pass, "fail": len(bad), "skip": n_skip,
         "verdict": verdict,
-        "items": [{"state": r[0], "name": r[1], "detail": r[2], "ms": r[3]} for r in RESULT],
+        "strict": bool(NOKIP),
+        "items": [dict({"state": r[0], "name": r[1], "detail": r[2], "ms": r[3]},
+                       **EXTRA.get(r[1], {})) for r in RESULT],
     }
     _json_txt = _json.dumps(_meta, ensure_ascii=False, indent=2)
 
@@ -1594,6 +1820,14 @@ try:
     ]
     for _st, _nm, _dt, _ms in RESULT:
         _lines.append("[%s] %s%s" % (_st, _nm, ("  " + _dt) if _dt else ""))
+        _ex = EXTRA.get(_nm) or {}
+        if _ex.get("expected") is not None or _ex.get("actual") is not None:
+            _lines.append("      期望: %r  实际: %r" % (_ex.get("expected"), _ex.get("actual")))
+        if _ex.get("error_type"):
+            _lines.append("      异常: %s" % (_ex["error_type"],))
+        if _ex.get("stack"):
+            for _sl in str(_ex["stack"]).splitlines()[:6]:
+                _lines.append("      " + _sl)
     _lines += ["-" * 60,
                "汇总: PASS=%d  FAIL=%d  SKIP=%d  耗时 %.1fs" % (n_pass, len(bad), n_skip, _total_ms / 1000.0),
                "结论: " + verdict]

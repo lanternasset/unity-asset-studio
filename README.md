@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.22-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.27-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.2.0-beta.22.apk` — 67.98 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.2.0-beta.27.apk` — 67.99 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
@@ -104,7 +104,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | **Sprite sheet → video** | FFmpeg compositing, optional audio track |
 | **Asset browser** | Pinch-zoom lightbox, audio player, type filters, filename search |
 | **Resumable runs** | Interrupted? Existing outputs are skipped by name without decoding, so a re-run takes seconds |
-| **Self-check** | 30 checks: interpreter, Pillow round-trip, UnityPy, native texture decoder (real BC1 block, compared pixel by pixel — the library's return code carries no error signal), dlopen of the three big libs, ffmpeg run + real encode, vgmstream (CLI launches, plus an embedded CRI ADX decoded to WAV), output dir, startup time, thirteen feature checks (texture linking by material name, GLB accessor bounds, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts, `.resS` stream-data registration, merged-GLB vertex-table alignment, the PNG save pool writing without false failures, and readable naming for un-decoded texture formats). 30/30 pass on a real arm64 device, cold start to interactive 0.47 s. The report is saved as `Download/UnityAssetStudio-selfcheck.txt` and `.json`, and the panel copies it in one tap |
+| **Self-check** | 54 checks in six layers L0–L5: L0 runtime (interpreter, Pillow round-trip, UnityPy, native texture decoder — a real BC1 block compared pixel by pixel, because the library's return code carries no error signal — dlopen of the three big libs, ffmpeg run and real encode, vgmstream CLI plus an embedded CRI ADX decoded to WAV, output dir, startup time); L1 container and engine detection with negative cases; L2 export (components, materials, shaders, GLB structure, export receipt, space preflight, library MIME, texture linking, artifact integrity, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts); L3 stream data and merging (`.resS` registration, merged vertex-table alignment, texture full chain mock→PNG→GLB, a hand-built UnityFS v6 fixture for external stream data, a real 4×4 BC1 block decoded through `texture2ddecoder`, texture hard-gate positive and negative cases, fallback injection when archspec is missing); L4 frontend and shell (i18n coverage, library category rules, path-traversal guard); L5 concurrency and cleanup (save pool reporting no false failures, 7 HTTP routes, 4-thread concurrent API, resume). Each check gets its own temp dir and cleans up; SKIPs are counted separately with a reason. 54 checks, PASS=51 and SKIP=3 on a real arm64 device in 4.2 s (the three SKIPs are x86-only native paths); progress is `k/N`, and the report lands in `Download/UnityAssetStudio-selfcheck.txt` and `.json` with expected/actual/error-type/stack per check, copyable in one tap |
 
 ## Screenshots
 
@@ -174,7 +174,7 @@ Versions are semantic, not a build counter. `1.2.3` means: major = incompatible 
 | Channel | Looks like | versionCode | Where |
 |---|---|---|---|
 | **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
-| **Beta** | `1.2.0-beta.22` | `10200022` | releases marked *Pre-release* |
+| **Beta** | `1.2.0-beta.27` | `10200027` | releases marked *Pre-release* |
 | Alpha | internal only | — | drafts, not published |
 
 `versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
@@ -184,7 +184,7 @@ versionCode = MAJOR*10,000,000 + MINOR*100,000 + PATCH*1,000 + pre
 pre = 999 for stable, 1..998 for beta/alpha/rc
 ```
 
-That makes `1.2.0-beta.22` install over `1.2.0-beta.7`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.22` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
+That makes `1.2.0-beta.27` install over `1.2.0-beta.7`, and `1.2.0` install over any `1.2.0-beta.*`, while `1.2.0-beta.27` can never overwrite `1.2.0`. The header shows an orange `BETA` next to the version whenever a pre-release suffix is present.
 
 Stable builds are cut only when a beta line has been sitting without a new bug for a while. Bugfixes that must reach stable users go out as `1.1.x`; everything else accumulates on the next beta.
 
