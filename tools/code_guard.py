@@ -142,9 +142,9 @@ class PyGuard(ast.NodeVisitor):
                      f"对只读属性 .{t.attr} 赋值，真实 UnityPy 会抛 AttributeError 并被吞",
                      "不要赋值 image_data；直接把 _stream_bytes 返回的 raw 传给解码/fallback")
             if isinstance(t, ast.Name):
-                # 顶层重复赋值（只告警，避免把正常初始化误杀）
-                if isinstance(node.parent, ast.Module) if hasattr(node, "parent") else False:
-                    pass
+                # 顶层重复赋值检查已移除: scan_python_file 不给节点挂 parent,
+                # 原来的 hasattr 判断恒为 False, 这段从写下来那天起就没执行过。
+                pass
         # 音频白名单混入 .bin
         if isinstance(node.value, (ast.Tuple, ast.List, ast.Set)):
             vals = [e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
@@ -305,6 +305,11 @@ def scan_java_file(path):
 
 
 def scan_js_file(path):
+    # 第三方库与压缩产物不做 let/const 重名检查: 这条规则是纯正则, 做不到作用域分析,
+    # 而 minified 代码里短变量名在不同函数间重复是压缩器的常规操作, 扫了只是刷屏。
+    _p = str(path).replace("\\", "/")
+    if "/vendor/" in _p or _p.endswith(".min.js"):
+        return
     text = path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
     decls = Counter()
@@ -496,6 +501,8 @@ def run_dynamic(repo, pyroot=None, python_cmd=None, timeout=40):
             emit("DYN_SKIP_ARCH", "SKIP", "dynamic", 0,
                  f"pyroot 是 {_pa}, 当前机器是 {_cur}: 跨架构不跑动态导入",
                  "在设备或同架构环境下执行 ——strict")
+            print(f"[WARN] 动态导入检查已跳过: pyroot={_pa} 本机={_cur}"
+                  f" —— 跨架构时这条检查等于不存在, 别当成已通过", file=sys.stderr)
             return
     cmd = python_cmd or sys.executable
     env = os.environ.copy()
