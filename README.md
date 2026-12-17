@@ -49,19 +49,20 @@ The decoder core got rewritten in C, vgmstream went behind a thread pool, and th
 
 So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 67 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
 
-Same game: 30 min → 618 s → 93 s. It isn't a script anymore.
+Same game: 30 min → 618 s → 93 s on the skip path → 444 s writing 814 MB. It isn't a script anymore.
 
 ## Numbers
 
-| Run | Time | Assets |
-|---|---|---|
-| First Termux version (pure-Python decode) | 30+ min | — |
-| Termux, tuned (native core + thread pools) | 618.3 s | 4,698 |
-| **Embedded, speed = fast** | **93.4 s** | **4,702** |
+| Run | Time | Output | Basis |
+|---|---|---|---|
+| First Termux version (pure-Python decode) | 30+ min | — | no 3D models |
+| Termux, tuned (native core + thread pools) | 618.3 s | 4,698 assets | no 3D models |
+| Beta era, speed = fast | 93.4 s | 4,702 assets | **reused output folder, took the "skip existing" path**; no 3D models |
+| **1.2.0-beta.27, speed = fast** | **444.3 s** | **3,737 files / 814 MB** | real package, 18,983 objects / 245 meshes, per-mesh GLB, everything written to disk |
 
 Per-texture decode, single 1024×1024: **ASTC 7.0 s → 0.077 s (90×)**, **PVRTC 7.1 s → 0.047 s (150×)**, courtesy of the C core.
 
-Honest caveat: the 93.4 s run reused an existing output folder and took the "skip what already exists" path — a clean cold run is slower.
+**93.4 s and 444.3 s are not a regression.** The 93.4 s run walked the objects and took the skip path — 259 PNGs were decoded in memory and never written, the output folder ended up with zero files. The 444.3 s run actually wrote 3,737 files, 200.4 s of which was PNG saving alone. One number produces nothing, the other produces 814 MB; comparing them is meaningless.
 
 Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints `cold`; drop `--clean` to reuse the folder and get the `reuse` basis this table used. The script reads the number straight from `/api/status`, nothing is hand-timed.
 
@@ -76,6 +77,8 @@ Measured on x86_64 Linux / CPython 3.12.11, 5 cold runs (`python3 tools/bench_st
 | **1.2.0-beta.4** | **273 ms** | 263 ms | 289 ms |
 | 1.2.0-beta.3 | 1275 ms | 1264 ms | 1306 ms |
 
+**This table stops at beta.4 and has not been re-measured since.** The runtime grew from r46 to r48 and the backend from ~380 KB to 464 KB, so the real figure is probably a little above 273 ms — but it has not been measured, so it is not claimed. On a phone the first launch also unpacks the 8.3 MB runtime (10–30 s), which is not counted here.
+
 The 1.0 s that came off was not magic. `/api/status` used to answer `"unitypy": bool(_boot_unitypy())`, which meant the first status request waited for the full UnityPy import — the single most expensive thing in the process. Now it reports `warming: true` and the import keeps going on its own thread. Import cost, for the record: bare interpreter 60 ms, `PIL.Image` 170 ms, the stdlib set (http.server / zipfile / plistlib / pickle) 94 ms, `PIL + UnityPy` 1269 ms.
 
 In the app the unlock is now driven by the port, not by a sleep: the shell polls `127.0.0.1:<port>` every 60 ms and drops the overlay the moment it accepts a connection (20 s ceiling). Before this it was a flat `Thread.sleep(1500)` — a waste on fast devices and a lie on slow ones.
@@ -87,7 +90,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | Feature | Notes |
 |---|---|
 | **APK direct extraction** | Detects Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic packages (Unreal `.pak` recognised, not unpacked), from an installed app or an on-disk APK |
-| **Meshes** | `Mesh` → **`.glb` with its texture embedded**, not a bare `.obj`: the renderer's material chain (`MeshRenderer.m_Materials` → `Material.m_SavedProperties.m_TexEnvs`) is resolved against `Texture2D` first, so the exported model opens already textured. Vertex normals are generated when Unity's OBJ export omits them. Falls back to `.obj` if a mesh cannot be converted. Off by default because decompressing `m_CompressedMesh` is slow |
+| **Meshes** | `Mesh` → **`.glb` with its texture embedded**, not a bare `.obj`: the renderer's material chain (`MeshRenderer.m_Materials` → `Material.m_SavedProperties.m_TexEnvs`) is resolved against `Texture2D` first, so the exported model opens already textured. Vertex normals are generated when Unity's OBJ export omits them. Falls back to `.obj` if a mesh cannot be converted. **One GLB per mesh, always** — the merge-into-one-scene switch was removed, because merged scenes came out as white blobs every time. Off by default; turn it on to run, since decompressing `m_CompressedMesh` is slow |
 | **In-app 3D preview** | Tap a `.glb` in **Gallery → Models** and it opens in a full-screen viewer: drag to rotate, pinch to zoom, reset to the fitted camera, with face / vertex / mesh / texture counts and bounding-box size on screen. three.js r140 + GLTFLoader are bundled in the APK, so nothing is fetched at runtime and the viewer works offline |
 | **Receipt per run** | `report.json` + `文件清单.txt` in the output folder: per-directory file and byte counts, elapsed time, the last 100 failure log lines, and a header check on every `.png/.wav/.obj/.json/.otf/.ttf` (empty files, fake PNGs and broken WAVs are named, up to 200). It is a receipt you can paste when asking for help, and the thing a benchmark can diff |
 | **Every class, its own switch** | Eleven checkboxes, nothing bundled: textures, sprites, audio, FSB5→WAV, packaged media, TextAsset, Font, MonoBehaviour, Material, Shader, AnimationClip, Mesh. Old `misc` / `more` keys still expand the same way, so scripts written against beta.5 keep working |
@@ -99,12 +102,14 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | **Container formats** | PKM / PVR / KTX2 (Basis UASTC) |
 | **Audio** | AudioClips dumped as-is; FSB5 containers decoded to WAV through vgmstream |
 | **Speed presets** | Fast / normal / small — sets PNG compression, PNG save threads and audio threads, and says what each one costs (fast: 20–50 % bigger PNGs for ~1.8–2.5× speed) |
-| **Texture replacement** | Scan the texture list, point at a new PNG, repackage — the original APK is never touched |
+| **Texture replacement** | Scan the texture list, point at a new PNG, write it back into a **new** package saved to the output folder — the original is never touched. Write-back falls back to RGBA32, since ASTC/ETC/DXT cannot be re-encoded on device |
+| **Texture resolution cap** | original / 2048 / 1024 / 512, LANCZOS downscale before the PNG encode. Defaults to original, so nothing changes unless you ask |
+| **Size accounting** | the report names the 8 largest PNGs with resolution and MB, buckets every texture by `>=4096 / >=2048 / >=1024 / <1024`, and projects what a 1024 cap would save. No more guessing where the megabytes went |
 | **RPG Maker decryption** | Finds `encryptionKey` in `System.json` automatically, three fallback strategies |
 | **Sprite sheet → video** | FFmpeg compositing, optional audio track |
 | **Asset browser** | Pinch-zoom lightbox, audio player, type filters, filename search |
 | **Resumable runs** | Interrupted? Existing outputs are skipped by name without decoding, so a re-run takes seconds |
-| **Self-check** | 54 checks in six layers L0–L5: L0 runtime (interpreter, Pillow round-trip, UnityPy, native texture decoder — a real BC1 block compared pixel by pixel, because the library's return code carries no error signal — dlopen of the three big libs, ffmpeg run and real encode, vgmstream CLI plus an embedded CRI ADX decoded to WAV, output dir, startup time); L1 container and engine detection with negative cases; L2 export (components, materials, shaders, GLB structure, export receipt, space preflight, library MIME, texture linking, artifact integrity, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts); L3 stream data and merging (`.resS` registration, merged vertex-table alignment, texture full chain mock→PNG→GLB, a hand-built UnityFS v6 fixture for external stream data, a real 4×4 BC1 block decoded through `texture2ddecoder`, texture hard-gate positive and negative cases, fallback injection when archspec is missing); L4 frontend and shell (i18n coverage, library category rules, path-traversal guard); L5 concurrency and cleanup (save pool reporting no false failures, 7 HTTP routes, 4-thread concurrent API, resume). Each check gets its own temp dir and cleans up; SKIPs are counted separately with a reason. 54 checks, PASS=51 and SKIP=3 on a real arm64 device in 4.2 s (the three SKIPs are x86-only native paths); progress is `k/N`, and the report lands in `Download/UnityAssetStudio-selfcheck.txt` and `.json` with expected/actual/error-type/stack per check, copyable in one tap |
+| **Self-check** | 54 checks in six layers L0–L5: L0 runtime (interpreter, Pillow round-trip, UnityPy, native texture decoder — a real BC1 block compared pixel by pixel, because the library's return code carries no error signal — dlopen of the three big libs, ffmpeg run and real encode, vgmstream CLI plus an embedded CRI ADX decoded to WAV, output dir, startup time); L1 container and engine detection with negative cases; L2 export (components, materials, shaders, GLB structure, export receipt, space preflight, library MIME, texture linking, artifact integrity, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts); L3 stream data (`.resS` registration, merged vertex-table alignment — merged export is gone from the UI and this check only guards `_scene_glb()` against rot, texture full chain mock→PNG→GLB, a hand-built UnityFS v6 fixture for external stream data, a real 4×4 BC1 block decoded through `texture2ddecoder`, texture hard-gate positive and negative cases, fallback injection when archspec is missing); L4 frontend and shell (i18n coverage, library category rules, path-traversal guard); L5 concurrency and cleanup (save pool reporting no false failures, 7 HTTP routes, 4-thread concurrent API, resume). Each check gets its own temp dir and cleans up; SKIPs are counted separately with a reason. 54 checks, PASS=51 / SKIP=3 / FAIL=0 on a real arm64 device in 4.2 s (the three SKIPs are x86-only native paths that a phone never reaches); baseline on x86 is PASS=45 / SKIP=6; progress is `k/N`, and the report lands in `Download/UnityAssetStudio-selfcheck.txt` and `.json` with expected/actual/error-type/stack per check, copyable in one tap |
 
 ## Screenshots
 
@@ -207,6 +212,9 @@ The chain is `ecj + d8 + aapt2 + apksigner` by hand — no Gradle, no NDK projec
 - **APK direct extraction doesn't resume.** Each run re-unpacks into a temp dir. The **导出素材** tab does resume.
 - **Termux mode only: the Android 12+ app freezer.** In the background Termux gets `SIGSTOP`ped after ~10 s; set battery usage to "Unrestricted" for both apps. The embedded build has no such issue.
 - **Some fonts have no pixels.** Unity's `Font Texture` placeholders report `size=0`; they show up as empty references and there is nothing to extract.
+- **Per-mesh GLB ignores Transforms (known, unfixed).** `_mesh_glb()` takes vertices as-is and never reads `m_LocalScale`, so a mesh authored with its own scale exports at a wild size — one measured 371×527×259 while normal parts in the same batch sat at 0.1–1.0. Fixing it needs the parent Transform chain.
+- **A few textures link to the wrong image (under investigation).** When a material slot is empty the name-based guess can land on a normal or mask map, which reads as solid white or solid neon green. 157 of 245 meshes link correctly in the real package; the rest are still being traced.
+- **Baked lightmaps are not exported.** `LDR_LLL1_*`-style Lightmaps are useless for viewing models, so they are skipped and counted (112 of them in the real package).
 
 ## Signing
 
