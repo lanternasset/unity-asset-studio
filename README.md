@@ -186,7 +186,7 @@ To add a row: open the self-check panel (bottom-right `Self-check`), copy the su
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
 
-If something's wrong, the bottom-right **自检** button runs the 51-check report and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
+If something's wrong, the bottom-right **自检** button runs the 54-check report (PASS 51 / SKIP 3 on a real device) and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
 
 ## Termux mode (optional)
 
