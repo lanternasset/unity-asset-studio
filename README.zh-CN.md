@@ -69,7 +69,7 @@
 ## 真机实测
 
 上面那张表混了不同时期的机器和口径，这一节只有一个设备、一个包、一个版本。
-设备 iQOO Neo11（Android 15 / OriginOS 6），极速档，包是 `com.sanaesanta.pusutto`
+设备 iQOO Neo11（Android 17 / OriginOS 7），极速档，包是 `com.sanaesanta.pusutto`
 （Unity IL2CPP，18,983 对象 / 245 网格 / 2552 个无类型树 MonoBehaviour）。
 数据来自 **1.2.0-beta.26** 的实跑日志；beta.27 只加了贴图类型白名单和体积账，默认不改变导出链路。
 
@@ -173,8 +173,8 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 
 | 机型 | Android | 引擎 | 结果 |
 |---|---|---|---|
-| iQOO Neo11 | 15（OriginOS 6） | Unity IL2CPP | 3,737 个文件 / 814 MB，478 s（明细见下节） |
-| iQOO Neo11 | 15（OriginOS 6） | RPG Maker MV | 解密 + 音频解码正常 |
+| iQOO Neo11 | 17（OriginOS 7） | Unity IL2CPP | 3,737 个文件 / 814 MB，478 s（明细见下节） |
+| iQOO Neo11 | 17（OriginOS 7） | RPG Maker MV | 解密 + 音频解码正常 |
 
 加一行的办法：点右下角「自检」，复制汇总行，写清引擎，[开 issue](https://github.com/lanternasset/unity-asset-studio/issues/new/choose)。跑不通的情况见[已知限制](#已知限制)。
 

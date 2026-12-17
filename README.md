@@ -69,7 +69,7 @@ Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints 
 ## On a real phone
 
 The table above mixes machines and bases. This section is one device, one package, one version.
-iQOO Neo11 (Android 15 / OriginOS 6), speed = fast, package `com.sanaesanta.pusutto`
+iQOO Neo11 (Android 17 / OriginOS 7), speed = fast, package `com.sanaesanta.pusutto`
 (Unity IL2CPP, 18,983 objects / 245 meshes / 2,552 typeless MonoBehaviours).
 Numbers come from a **1.2.0-beta.26** run; beta.27 only added the texture-type whitelist and the
 size account, and does not change the export path by default.
@@ -174,8 +174,8 @@ Filled by users, one line per working (or failing) combination. If your device i
 
 | Device | Android | Engine | Result |
 |---|---|---|---|
-| iQOO Neo11 | 15 (OriginOS 6) | Unity IL2CPP | 3,737 files / 814 MB in 478 s (see below) |
-| iQOO Neo11 | 15 (OriginOS 6) | RPG Maker MV | decrypt + audio decode ok |
+| iQOO Neo11 | 17 (OriginOS 7) | Unity IL2CPP | 3,737 files / 814 MB in 478 s (see below) |
+| iQOO Neo11 | 17 (OriginOS 7) | RPG Maker MV | decrypt + audio decode ok |
 
 To add a row: open the self-check panel (bottom-right `Self-check`), copy the summary line, and mention the engine — [new issue](https://github.com/lanternasset/unity-asset-studio/issues/new/choose). Known failures are listed under [Known limitations](#known-limitations).
 
