@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.1.0-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.27-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![总览](docs/screenshots/00-overview.png)
 
@@ -278,7 +278,7 @@ KS=/path/to/uas-release.jks KS_ALIAS=uas KS_PASS=... KEY_PASS=... bash build.sh
 
 ## 许可证
 
-[AGPL-3.0](LICENSE)。衍生作品——包括把它当网络服务提供给他人——都必须同样以 AGPL-3.0 发布。**闭源商用需要作者书面授权。**
+[AGPL-3.0](LICENSE)。**商业使用是允许的**——但衍生作品，包括把它当网络服务提供给他人，必须同样以 AGPL-3.0 开源。只有在你想**闭源**分发时，才需要向作者取得另行授权。
 
 ## 第三方组件
 

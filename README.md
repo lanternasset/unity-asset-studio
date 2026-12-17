@@ -279,7 +279,7 @@ This tool only parses file formats; it ships with no game assets. Use it on apps
 
 ## License
 
-[AGPL-3.0](LICENSE). Derivatives — including one offered to others as a network service — must stay AGPL-3.0. **Closed-source commercial use needs written permission.**
+[AGPL-3.0](LICENSE). **Commercial use is allowed** — but any derivative, including one offered to others as a network service, must stay AGPL-3.0 and ship its source. A separate licence from the author is only needed if you want to distribute it **closed-source**.
 
 ## Third-party components
 
