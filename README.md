@@ -66,6 +66,37 @@ Per-texture decode, single 1024×1024: **ASTC 7.0 s → 0.077 s (90×)**, **PVRT
 
 Reproduce it yourself: `python3 tools/bench_apk.py --apk <path> --clean` prints `cold`; drop `--clean` to reuse the folder and get the `reuse` basis this table used. The script reads the number straight from `/api/status`, nothing is hand-timed.
 
+## On a real phone
+
+The table above mixes machines and bases. This section is one device, one package, one version.
+iQOO Neo11 (Android 15 / OriginOS 6), speed = fast, package `com.sanaesanta.pusutto`
+(Unity IL2CPP, 18,983 objects / 245 meshes / 2,552 typeless MonoBehaviours).
+Numbers come from a **1.2.0-beta.26** run; beta.27 only added the texture-type whitelist and the
+size account, and does not change the export path by default.
+
+| Stage | Time |
+|---|---|
+| Unpack (APK → temp dir, 2 files) | 1.4 s |
+| Load serialized files + build material/texture links | 30.8 s |
+| Walk objects, decode, write (worker) | 444.3 s |
+| ↳ of which PNG saving (thread-seconds, not wall clock) | 200.4 s |
+| ↳ of which texture decoding | 21.7 s |
+| 36 audio clips (parallelism 6) | ~1 s |
+| **Whole APK run, including report** | **478.1 s** |
+
+| Result | |
+|---|---|
+| Succeeded / failed / skipped | 3,737 / 0 (audio 0) / 340 |
+| Total output | 814.2 MB |
+| Meshes with a texture | **157 / 245** (157 of the 158 that have a material) |
+| UV coverage | 244 / 245 meshes carry `vt` |
+| Lightmaps skipped | 112 (baked, never a base color) |
+| Breakdown | `.png` 408 files 722.1 MB · `.glb` 245 / 51.4 MB · `.wav` 36 / 21.5 MB · `.ttf` 4 / 9.8 MB · `.json` 490 / 8.2 MB · `.bytes` 2,552 / 1.1 MB |
+| Memory | 1,729 MB at start, falling back to 544 MB |
+| Integrity | 1,183 artifacts, all headers valid |
+
+Two honest notes: **1.7 GB peak memory**, so keep an eye on phones with 8 GB or less; and **a re-run takes the skip path**, so the same output folder finishes in tens of seconds.
+
 ## Startup
 
 The UI doesn't wait for Python. `onCreate` calls `web.loadUrl()` first and only then starts the interpreter thread, so the WebView paints immediately and the backend comes up behind it. When it is up, the overlay goes away.
@@ -143,7 +174,7 @@ Filled by users, one line per working (or failing) combination. If your device i
 
 | Device | Android | Engine | Result |
 |---|---|---|---|
-| iQOO Neo11 | 15 (OriginOS 6) | Unity IL2CPP | 4,702 assets, 93.4 s |
+| iQOO Neo11 | 15 (OriginOS 6) | Unity IL2CPP | 3,737 files / 814 MB in 478 s (see below) |
 | iQOO Neo11 | 15 (OriginOS 6) | RPG Maker MV | decrypt + audio decode ok |
 
 To add a row: open the self-check panel (bottom-right `Self-check`), copy the summary line, and mention the engine — [new issue](https://github.com/lanternasset/unity-asset-studio/issues/new/choose). Known failures are listed under [Known limitations](#known-limitations).
