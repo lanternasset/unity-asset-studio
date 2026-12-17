@@ -95,6 +95,9 @@ PROFILE = (os.environ.get("UAL_SC") or "full").strip().lower()
 IS_FULL = PROFILE != "quick"
 QUICK_N = 33        # PLAN 前 33 项属于快检
 SILENT_BASELINE = 72   # 允许的静默 except 数量上限; 只许降不许升
+# 口径: 本文件按 AST 统计「except 之后 body 只有 pass/continue/None」, 不区分异常类型宽度。
+# code_guard 的 PY_SILENT_EXCEPT 只算 except Exception + body 只有 pass/None, 所以这里永远多出十几条。
+# 两个数字不能直接对比; 要对齐就得让本文件调用 code_guard 的统计, 而不是各数各的。
 
 # (项名, 基准耗时秒). 顺序必须与实际执行顺序一致 —— 收尾会核对项数,
 # 不同步就报 WARN, 不会让清单悄悄过期成一句假话。
@@ -1230,6 +1233,20 @@ if _BACKEND:
             _env11.cabs["tex.resource"] = _EBR11(_blob11)
             _b, _w = U._stream_bytes(_D11(), _AF11(_env11))
             assert _b == _blob11[16:48], "内存 cab 取字节不对: %r / %s" % (_b, _w)
+            # a2) 大小写: 注册端用小写 key, 包里写的是原始大小写, 全靠 get_cab 归一对上。
+            # 上游哪天改了 simplify_name, 这里会静默取不到字节 —— 正是 beta.20 那种
+            # "贴图全灭但自检全绿"的形态, 所以必须运行时断言, 光靠静态 WARN 抓不住。
+            class _SD11C(object):
+                path = "archive:/CAB-abc/TEX.ResS"
+                offset = 16
+                size = 32
+
+            class _D11C(object):
+                m_StreamData = _SD11C()
+
+            _bC, _wC = U._stream_bytes(_D11C(), _AF11(_env11))
+            assert _bC == _blob11[16:48], (
+                "大小写不一致取不到字节: %r / %s —— 依赖 UnityPy get_cab 做归一, 上游一改就静默" % (_bC, _wC))
             # b) cab 是 SerializedFile 形态, 只有 .reader, 官方路径会 AttributeError
             _env11.cabs["tex.resource"] = _Cab11(_EBR11(_blob11))
             _b2, _w2 = U._stream_bytes(_D11(), _AF11(_env11))
@@ -1249,10 +1266,10 @@ if _BACKEND:
             assert "短读" in _w3, "短读没给出原因: %s" % (_w3,)
 
             # d) 没有 StreamData 时也得说清楚
-            class _D13(object):
+            class _D13_NONE(object):
                 m_StreamData = None
 
-            _b4, _w4 = U._stream_bytes(_D13(), _AF11(_env11))
+            _b4, _w4 = U._stream_bytes(_D13_NONE(), _AF11(_env11))
             assert _b4 is None and "StreamData" in _w4, "无 StreamData 分支不对: %s" % (_w4,)
 
             # e) 只在 BundleFile.files 里挂着、cabs 里没有的情况下也要能取到
@@ -1343,7 +1360,7 @@ if _BACKEND:
                 offset = 0
                 size = len(_raw13)
 
-            class _D13(object):
+            class _D13_STREAM(object):
                 m_StreamData = _SD13()
                 m_Width = _W13
                 m_Height = _H13
@@ -1362,17 +1379,17 @@ if _BACKEND:
             _env13 = U.UnityPy.Environment()
             _env13.cabs["sharedassets0.assets.ress"] = _EBR13(_raw13)
 
-            _b13, _w13 = U._stream_bytes(_D13(), _AF13(_env13))
+            _b13, _w13 = U._stream_bytes(_D13_STREAM(), _AF13(_env13))
             assert _b13 == _raw13, "流式字节没取全: %s" % (_w13,)
 
-            _im13 = U._decode_with_raw(_D13(), _b13)
+            _im13 = U._decode_with_raw(_D13_STREAM(), _b13)
             assert _im13 is not None and _im13.size == (_W13, _H13), \
                 "拿到字节却解不出图: %r" % (_im13,)
             # parse_image_data 默认 flip, 所以和直接构造的上下翻转图一致
             _ref = _IMG13.frombytes("RGBA", (_W13, _H13), _raw13).transpose(
                 _IMG13.Transpose.FLIP_TOP_BOTTOM)
             assert _im13.tobytes() == _ref.tobytes(), "解出来的像素不对(花图)"
-            assert _D13().image_data == b"", "解码过程污染了对象字段"
+            assert _D13_STREAM().image_data == b"", "解码过程污染了对象字段"
 
             say("PASS", "流式贴图直解",
                 "取字节 -> 直接解码 -> 像素逐字节一致 · 不写回对象 · 4 组断言")
