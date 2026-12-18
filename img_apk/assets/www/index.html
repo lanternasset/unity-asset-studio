@@ -118,7 +118,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .lb-top{display:flex;align-items:center;justify-content:space-between;padding:12px 14px}
 .lb-top .t{font-size:13px;color:#eee;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px}
 .lb-top button{margin-top:0;width:auto;padding:9px 12px;font-size:13px;background:#262b33;color:#eee;border:1px solid var(--line)}
-.lb-imgwrap{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.lb-imgwrap{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;touch-action:none}
 .lb-img{max-width:100%;max-height:100%;transition:transform .15s;object-fit:contain}
 .lb-nav{position:absolute;top:50%;transform:translateY(-50%);background:#262b33;border:1px solid var(--line);color:#eee;width:42px;height:42px;border-radius:50%;font-size:20px}
 .lb-nav.prev{left:10px}.lb-nav.next{right:10px}
@@ -1409,7 +1409,7 @@ function libPlayVideo(i){
 }
 
 // ---- 图片灯箱 ----
-function lbOpen(i){ lbIdx=i; lbZoom=1; lbList=libItems; lbRender(); document.getElementById('lightbox').classList.add('show'); }
+function lbOpen(i){ lbIdx=i; lbZoom=1; lbList=libItems; lbRender(); document.getElementById('lightbox').classList.add('show'); lbPreload(); }
 function lbRender(){
   const it = lbList[lbIdx]; if(!it) return;
   document.getElementById('lbImg').src = mediaUrl(it.path);
@@ -1424,6 +1424,59 @@ function lbApplyZoom(){
   document.getElementById('lbZoomLvl').textContent=Math.round(lbZoom*100)+'%';
 }
 function lbClose(){ document.getElementById('lightbox').classList.remove('show'); document.getElementById('lbImg').src=''; }
+
+// ---- 灯箱手势: 左右滑动换图 ----
+// 只判方向不算跟手会显得很"死", 所以拖动时按 0.35 倍位移跟随, 松手回弹或翻页。
+// 放大态(lbZoom>1)不接管, 否则和看细节的拖拽打架。
+let _lbTx=0,_lbTy=0,_lbTt=0,_lbTk=false;
+function lbTouchStart(e){
+  if(e.touches.length!==1) return;
+  _lbTk=true; _lbTx=e.touches[0].clientX; _lbTy=e.touches[0].clientY; _lbTt=Date.now();
+}
+function lbTouchMove(e){
+  if(!_lbTk || lbZoom>1.01) return;
+  const dx=e.touches[0].clientX-_lbTx, dy=e.touches[0].clientY-_lbTy;
+  if(Math.abs(dy)>Math.abs(dx)*1.4) return;      // 纵向手势不接管
+  const img=document.getElementById('lbImg');
+  img.style.transition='none';
+  img.style.transform='translateX('+(dx*0.35)+'px) scale('+lbZoom+')';
+}
+function lbTouchEnd(e){
+  if(!_lbTk) return; _lbTk=false;
+  const img=document.getElementById('lbImg');
+  img.style.transition='';
+  if(lbZoom>1.01){ lbApplyZoom(); return; }
+  const t=(e.changedTouches&&e.changedTouches[0])||{clientX:_lbTx,clientY:_lbTy};
+  const dx=t.clientX-_lbTx, dy=t.clientY-_lbTy, dt=Date.now()-_lbTt;
+  if(Math.abs(dx)>=45 && Math.abs(dx)>Math.abs(dy)*1.2 && dt<900){
+    lbNav(dx<0?1:-1);
+    lbPreload();
+  }else{
+    lbApplyZoom();                                // 未过阈值: 回弹
+  }
+}
+function lbPreload(){
+  if(!lbList.length) return;
+  [-1,1].forEach(function(d){
+    const n=lbList[(lbIdx+d+lbList.length)%lbList.length];
+    if(n){ const im=new Image(); im.src=mediaUrl(n.path); }
+  });
+}
+(function(){
+  const w=document.getElementById('lbWrap');
+  if(!w) return;
+  w.addEventListener('touchstart', lbTouchStart, {passive:true});
+  w.addEventListener('touchmove',  lbTouchMove,  {passive:true});
+  w.addEventListener('touchend',   lbTouchEnd,   {passive:true});
+  w.addEventListener('touchcancel',lbTouchEnd,   {passive:true});
+})();
+// 桌面/调试用: 灯箱打开时方向键翻页, Esc 关闭
+document.addEventListener('keydown', function(e){
+  if(!document.getElementById('lightbox').classList.contains('show')) return;
+  if(e.key==='ArrowLeft') lbNav(-1);
+  else if(e.key==='ArrowRight') lbNav(1);
+  else if(e.key==='Escape') lbClose();
+});
 // ---- 3D 模型查看 (three.js + GLTFLoader, 全本地) ----
 // LANG 由后面的 i18n 块定义(同一全局作用域), 运行时才取, 这里只做兜底
 function mvT(zh, en){
