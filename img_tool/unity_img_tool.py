@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.27"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.28"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4775,6 +4775,20 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
             except BaseException as e:
                 _log("Unity 数据解析失败(可能不是 Unity 包或数据损坏): " + str(e))
                 env = UnityPy.Environment()
+            # Unity 版本号是排查 typetree 错位的唯一钥匙。以前整条流水线一个字
+            # 都不打, 用户贴日志过来只能猜"是不是 UnityPy 不支持"。
+            # 真包上已遇到: m_Name 读得出来, m_Width/m_TextureFormat/m_StreamData
+            # 全是默认值, 且每条都恰好差 24 字节 —— 典型的类型树与实际数据错位。
+            try:
+                _vs = []
+                for _f in (getattr(env, "files", {}) or {}).values():
+                    _v = str(getattr(_f, "unity_version", "") or "")
+                    if _v and _v not in _vs:
+                        _vs.append(_v)
+                _log("Unity 版本: %s · 序列化文件 %d · 外部资源 %d"
+                     % (", ".join(_vs[:3]) or "读不到", len(serials), len(ress)))
+            except Exception as _ve:
+                _log("Unity 版本读取失败: " + repr(_ve)[:80])
             try:
                 _rg = _register_ress(env, stage)
                 if _rg.get("cabs_not_dict"):
@@ -5654,6 +5668,12 @@ def _gate_check(s):
 
     _m = int(s.get("sd_cab_miss") or 0)
     r.append(("cab 有但字节取不到", _m == 0, "%d 条" % _m))
+
+    # 类型树对不上时每张图都"解码失败", 看着像格式不支持, 实际是整个
+    # Texture2D 结构错位。单列一条, 免得下次又按格式问题去查。
+    _ty = int(s.get("typo") or 0)
+    r.append(("类型树解析不出贴图字段", _ty == 0,
+              "%d 张(宽高/格式全空, typetree 与该包不匹配)" % _ty))
     return r
 
 
@@ -5669,7 +5689,7 @@ def _gate_report(stats, log=_log):
         if not _ok:
             log("[硬门槛] 不通过 · %s · %s" % (_n, _d))
     if not _bad:
-        log("[硬门槛] 5 条全部通过")
+        log("[硬门槛] %d 条全部通过" % len(_rs))
     return len(_bad)
 
 
@@ -5869,7 +5889,27 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                             STATE["ok"] += 1
                         continue
                 _tr = time.time()
-                data = o.read()
+                try:
+                    data = o.read()
+                except BaseException as _re1:
+                    # "Expected to read N bytes, but only read M bytes" 是
+                    # check_read 的长度断言: 类型树比实际数据多算了若干字节。
+                    # 这种对象字段多半还是读得出来的, 只是末尾校验没过; 直接判
+                    # 失败会把整包贴图一起丢掉。放宽断言再读一次, 仍读不出才真失败。
+                    _m1 = str(_re1)
+                    if "only read" in _m1:
+                        try:
+                            data = o.read_typetree(wrap=True, check_read=False)
+                            with LOCK:
+                                STATE["lenient"] = STATE.get("lenient", 0) + 1
+                                _ln = STATE["lenient"]
+                            if _ln <= 5:
+                                _log("类型树超长但已宽容读出 #%d: %s path_id=%s · %s"
+                                     % (_ln, t, getattr(o, "path_id", "?"), _m1[:90]))
+                        except BaseException:
+                            raise _re1
+                    else:
+                        raise
                 T_STAT["read"] += time.time() - _tr
                 if t == "Mesh":
                     try:
@@ -6103,6 +6143,27 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                                         getattr(data, "m_Height", 0),
                                         getattr(data, "m_TextureFormat", "?"),
                                         time.time() - _t0))
+                    # 类型树错位的特征: m_Name 读得出来, 但宽高/格式/流数据全是
+                    # 默认值。这时再试流数据、再试解码都是空转, 而且日志会把它
+                    # 说成"解码失败", 把真因(typetree 与实际数据对不上)藏起来。
+                    if (t == "Texture2D"
+                            and int(getattr(data, "m_Width", 0) or 0) == 0
+                            and int(getattr(data, "m_Height", 0) or 0) == 0
+                            and getattr(data, "m_TextureFormat", None) in (None, -1)):
+                        with LOCK:
+                            STATE["typo"] = STATE.get("typo", 0) + 1
+                            _tn = STATE["typo"]
+                            STATE["skip"] += 1
+                        if _tn <= 5:
+                            _af = getattr(o, "assets_file", None)
+                            _log("类型树未解析 #%d: %s path_id=%s · 宽高/格式全空 · "
+                                 "file=%s ver=%s · 内嵌节点=%s"
+                                 % (_tn, getattr(data, "m_Name", ""), o.path_id,
+                                    str(getattr(_af, "name", "?"))[-40:],
+                                    getattr(_af, "unity_version", "?"),
+                                    "有" if getattr(getattr(o, "serialized_type", None),
+                                                     "node", None) else "无"))
+                        continue
                     if im is None:
                         # L2.5: 流数据(外置 .resS / bundle 内嵌 .resS)自己取一次。
                         # UnityPy 在 data.unity3d 这类容器上会 cab=True 却取不到字节,
@@ -6244,12 +6305,21 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                     im = None   # 立刻松手: 后面还有 1.8 万个对象要过, PIL 图别堆在循环里
                     with LOCK:
                         STATE["ok"] += 1
-            except BaseException:
+            except BaseException as _oe:
                 with LOCK:
                     if t == "AudioClip":
                         STATE["afail"] += 1
                     STATE["fail"] += 1
-                _log("跳过失败对象: %s path_id=%s" % (t, getattr(o, "path_id", "?")))
+                    STATE["failreason"] = STATE.get("failreason", 0) + 1
+                    _fr = STATE["failreason"]
+                # 以前只打类型名, 用户贴回 163 行"跳过失败对象"等于什么都没说。
+                # 前 12 条带原因, 之后只计数 —— 真包上失败可能上百条, 全打会刷屏。
+                if _fr <= 12:
+                    _log("跳过失败对象: %s path_id=%s · %s: %s"
+                         % (t, getattr(o, "path_id", "?"),
+                            type(_oe).__name__, str(_oe)[:110]))
+                else:
+                    _log("跳过失败对象: %s path_id=%s" % (t, getattr(o, "path_id", "?")))
 
             _tick(done, total)
 
@@ -6362,6 +6432,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 "unsup": _gs,
                 "orphan_in_scene": (_L.get("_orphan_leak") or [0])[0],
                 "sd_cab_miss": STATE.get("sdfail", 0),
+                "typo": STATE.get("typo", 0),
             })
         except BaseException as _ge:
             _log("[硬门槛] 汇总失败: " + repr(_ge)[:120])

@@ -1708,14 +1708,17 @@ if _BACKEND:
             say("FAIL", "外置流数据夹具", repr(e)[:300], etype=type(e).__name__,
                 stack=_tb20.format_exc())
 
-        # 9.21 贴图硬门槛: 门槛本身也要被测。正例全过, 五条反例必须各自翻红,
+        # 9.21 贴图硬门槛: 门槛本身也要被测。正例全过, 每条反例必须各自翻红,
         # 否则门槛只是写给人看的注释, 真出问题时照样不响。
+        # 条数不写死: 加门槛时只要同步往 _cases21 补一组反例, 这里自动跟着走,
+        # 不会因为"数字对不上"报一堆与功能无关的红。
         try:
             _ok21 = {"tex_index": 12, "png_disk": 12, "mat_link": 9, "mesh_attached": 7,
                      "unsup": [{"fmt": "ETC2", "bytes": 3 << 20, "uncomp": False}],
-                     "orphan_in_scene": 0, "sd_cab_miss": 0}
+                     "orphan_in_scene": 0, "sd_cab_miss": 0, "typo": 0}
             _r21 = U._gate_check(_ok21)
-            assert len(_r21) == 5, "门槛条数不对: %d" % (len(_r21),)
+            _N21 = 6
+            assert len(_r21) == _N21, "门槛条数不对: %d(期望 %d)" % (len(_r21), _N21)
             assert all(x[1] for x in _r21), "正例被判红: %r" % ([x for x in _r21 if not x[1]],)
             assert U._gate_report(_ok21, log=lambda *a, **k: None) == 0, "正例不该有失败条数"
 
@@ -1726,7 +1729,9 @@ if _BACKEND:
                  dict(_ok21, unsup=[{"fmt": "VRAM未压缩", "bytes": 34 << 20, "uncomp": True}])),
                 ("分件进了场景但没挂图", dict(_ok21, orphan_in_scene=196)),
                 ("cab 有但字节取不到", dict(_ok21, sd_cab_miss=5)),
+                ("类型树解析不出贴图字段", dict(_ok21, typo=85)),
             ]
+            assert len(_cases21) == _N21, "反例组数 %d 与门槛条数 %d 不一致" % (len(_cases21), _N21)
             _hit21 = []
             for _want, _st21 in _cases21:
                 _rr = [x for x in U._gate_check(_st21) if not x[1]]
@@ -1738,7 +1743,8 @@ if _BACKEND:
                 {"fmt": "VRAM未压缩", "bytes": 7 << 20, "uncomp": True}]))
             assert all(x[1] for x in _edge), "7MB 未压缩也判红了(红线是 8MB)"
             say("PASS", "贴图硬门槛",
-                "5 条门槛 · 正例全过 · 5 组反例各自只红对应那条 · 8MB 红线边界正确")
+                "%d 条门槛 · 正例全过 · %d 组反例各自只红对应那条 · 8MB 红线边界正确"
+                % (_N21, len(_cases21)))
         except AssertionError as e:
             say("FAIL", "贴图硬门槛", str(e)[:300], etype="AssertionError")
         except Exception as e:
