@@ -120,7 +120,7 @@ PLAN = [
     ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05), ("贴图解链", 0.05),
     ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02),
     ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
-    ("兜底注入", 0.12),
+    ("兜底注入", 0.12), ("XAPK 容器展开", 0.15),
 ]
 
 _T_START = time.time()
@@ -140,6 +140,7 @@ EXTRA = {}      # name -> {exp, act, etype, stack}：失败时留证据，别只
 NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
     "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
     "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
+    "XAPK 容器展开",
 }
 
 
@@ -1778,6 +1779,105 @@ if _BACKEND:
             say("FAIL", "兜底注入", str(e))
         except Exception as e:
             say("FAIL", "兜底注入", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.19 XAPK/APKS 容器: 这块代码写完从没被测过 —— 手机包商分发 Unity 游戏
+        # 基本都用 xapk, libil2cpp 在 split 里、资源可能在 obb 里, 只喂 base.apk
+        # 会得到"什么都没有"。这里造一个 base + 2 split + 1 obb 的合成容器,
+        # 验证展开、跨包合并、清理三件事, 不用等真样本。
+        try:
+            import zipfile as _zf19
+            _d19 = os.path.join(_TMP, "xapk19")
+            os.makedirs(_d19, exist_ok=True)
+
+            def _mk19(fn, ents):
+                with _zf19.ZipFile(os.path.join(_d19, fn), "w", _zf19.ZIP_DEFLATED) as _z:
+                    for _n, _b in ents.items():
+                        _z.writestr(_n, _b)
+
+            _mk19("com.test.game.apk", {
+                "AndroidManifest.xml": b"\x03\x00\x08\x00",
+                "assets/bin/Data/globalgamemanagers": b"G" * 64,
+                "assets/bin/Data/sharedassets0.assets": b"S" * 64,
+                "assets/bin/Data/Managed/Metadata/global-metadata.dat": b"m" * 16,
+                "assets/www/cover.png": b"\x89PNG\r\n\x1a\n" + b"\x00" * 40,
+            })
+            _mk19("config.arm64_v8a.apk", {
+                "lib/arm64-v8a/libil2cpp.so": b"\x7fELF" + b"\x00" * 60,
+                "lib/arm64-v8a/libunity.so": b"\x7fELF" + b"\x00" * 60,
+            })
+            _mk19("config.xxhdpi.apk", {
+                "res/drawable/icon.webp": b"RIFF" + b"\x00" * 60,
+            })
+            # obb 本身是 zip: 里面再放一个序列化 + 一张图, 验证跨容器合并
+            _mk19("main.1.com.test.game.obb", {
+                "assets/bin/Data/sharedassets1.assets": b"S" * 64,
+                "assets/bin/Data/bg.jpg": b"\xff\xd8\xff" + b"\x00" * 40,
+            })
+            _xp19 = os.path.join(_d19, "game.xapk")
+            with _zf19.ZipFile(_xp19, "w", _zf19.ZIP_STORED) as _z:
+                for _f in ("com.test.game.apk", "config.arm64_v8a.apk",
+                           "config.xxhdpi.apk", "main.1.com.test.game.obb"):
+                    _z.write(os.path.join(_d19, _f), _f)
+                _z.writestr("manifest.json",
+                            '{"split_apks":[{"file":"config.arm64_v8a.apk",'
+                            '"id":"config.arm64_v8a"}]}')
+
+            _ex19 = U._expand_apk_bundle([_xp19])
+            assert len(_ex19) == 4, "展开出 %d 个内部包, 期望 4(3 apk + 1 obb)" % len(_ex19)
+            assert all(os.path.isfile(x) for x in _ex19), "展开产物里有不存在的路径"
+
+            _r19 = U._apk_scan_zip(_ex19)
+            assert "Unity/IL2CPP" in _r19["engine"], "引擎判定 %r(metadata 在 base 里)" % _r19["engine"]
+            assert len(_r19["serials"]) == 3, \
+                "序列化 %d 个, 期望 3(base 的 managers/sharedassets0 + obb 的 sharedassets1)" % len(_r19["serials"])
+            _zps19 = {_z for _z, _i in _r19["serials"]}
+            assert len(_zps19) >= 2, "obb 里的序列化没并进来(全来自 %d 个包)" % len(_zps19)
+            _mn19 = [i.filename for _, i in _r19["media"]]
+            # res/ 与 lib/ 是 Android 自己的资源, 按 APK_GENERIC_SKIP 不进直读媒体;
+            # 拿 UI 图标凑数只会污染产物, 这里把这条设计约束也一起测住。
+            assert len(_mn19) == 2, \
+                "直读媒体 %d 个, 期望 2(cover.png + obb 里的 bg.jpg): %r" % (len(_mn19), _mn19)
+            assert any(n.endswith("bg.jpg") for n in _mn19), "obb 里的图没并进来"
+            assert not any(n.startswith("lib/") for n in _mn19), "lib/ 里的 so 不该进直读媒体"
+            assert not any(n.startswith("res/") for n in _mn19), "res/ 是 Android UI 资源, 不该进直读媒体"
+
+            # 普通 apk 必须原样透传, 不能被容器逻辑吞掉
+            _plain19 = os.path.join(_d19, "com.test.game.apk")
+            _ex19b = U._expand_apk_bundle([_plain19])
+            assert _ex19b == [_plain19], "普通 apk 被容器逻辑改写了: %r" % (_ex19b,)
+
+            # 改名成 .zip 的容器(网盘/APKPure 常见)也必须能拆
+            _zip19 = os.path.join(_d19, "game_renamed.zip")
+            shutil.copyfile(_xp19, _zip19)
+            _ex19z = U._expand_apk_bundle([_zip19])
+            assert len(_ex19z) == 4, \
+                ".zip 改名的容器只拆出 %d 个, 期望 4 —— 用户改个后缀就解不出来了" % len(_ex19z)
+
+            # 普通 zip(里面没有 apk/obb)必须原样退回, 不能被当容器吞掉
+            _plainzip = os.path.join(_d19, "assets.zip")
+            _mk19("assets.zip", {"readme.txt": b"hi", "pic.png": b"\x89PNG\r\n\x1a\n"})
+            _ex19p = U._expand_apk_bundle([_plainzip])
+            assert _ex19p == [_plainzip], "普通 zip 被当容器拆了: %r" % (_ex19p,)
+
+            # 清理: 展开目录登记进 _BUNDLE_STAGES, 收尾要被删掉
+            assert len(U._BUNDLE_STAGES) >= 2, \
+                "展开目录没登记(只 %d 个), 收尾会漏清" % len(U._BUNDLE_STAGES)
+            _left19 = [d for d in U._BUNDLE_STAGES if os.path.isdir(d)]
+            assert _left19, "登记的目录不存在"
+            while U._BUNDLE_STAGES:
+                shutil.rmtree(U._BUNDLE_STAGES.pop(), ignore_errors=True)
+            assert not [d for d in _left19 if os.path.isdir(d)], "展开目录没被清掉"
+
+            say("PASS", "XAPK 容器展开",
+                "合成容器 base+2split+1obb · 展开 4 个 · 序列化 3(跨 2 个包) · "
+                "直读 2 · res/lib 不误收 · 改后缀 .zip 同样能拆 · 普通 zip/apk 原样透传 · 目录已清")
+        except AssertionError as e:
+            say("FAIL", "XAPK 容器展开", str(e))
+        except Exception as e:
+            import traceback as _tb19
+            say("FAIL", "XAPK 容器展开", repr(e)[:200], etype=type(e).__name__,
+                stack=_tb19.format_exc())
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

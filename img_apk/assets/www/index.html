@@ -252,7 +252,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" onclick="nativeCheck()">检测内核</button>
     <button class="ghost" onclick="nativeBuild(this)">编译解码内核</button>
   </div>
-  <div class="tip">流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab 会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。</div>
+  <div class="tip">流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab，或改名成 .zip 的同类容器，都会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。拆完没有内部包就按普通包处理，不会误伤。</div>
 </div>
 
 <!-- ============ 导出 ============ -->
@@ -520,7 +520,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.28';
+var APP_VER = '1.2.0-beta.29';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}

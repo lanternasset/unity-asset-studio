@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.28"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.29"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -101,6 +101,10 @@ LIB_MIME = {
 
 # ---- APK 直解配置 ----
 APK_ACCEPT_EXT = (".apk", ".zip", ".xapk", ".apks", ".aab")
+# 会被当成"容器"再拆一层的扩展名。.zip 也在内: APKPure/网盘下来的分包包
+# 一半以上正经扩展名是 .zip, 只认 .xapk 的话用户改个名就解不出来。
+# 拆出来没有内部 apk/obb 时 _expand_apk_bundle 会原样退回普通包, 不会误伤。
+APK_BUNDLE_EXT = (".xapk", ".apks", ".aab", ".zip")
 APK_SERIAL_EXT = (".assets", ".unity3d", ".bundle", ".ab")   # Unity 序列化 / 资源包
 APK_RES_EXT = (".ress", ".resource")                          # .resS / .resource 外部数据
 APK_GENERIC_SKIP = ("meta-inf", "res", "lib", "kotlin", "assets/bin/data/managed")
@@ -4707,7 +4711,7 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         with LOCK:
             STATE["phase"] = "unpack"
         _log("目标: " + " + ".join(apks))
-        if any(a.lower().endswith((".xapk", ".apks", ".aab")) for a in apks):
+        if any(a.lower().endswith(APK_BUNDLE_EXT) for a in apks):
             apks = _expand_apk_bundle(apks)
             _log("容器展开后待扫: " + ", ".join(os.path.basename(x) for x in apks))
         info = _apk_scan_zip(apks)
@@ -5207,7 +5211,7 @@ def _expand_apk_bundle(apks):
     out = []
     for a in apks:
         low = a.lower()
-        if not low.endswith((".xapk", ".apks", ".aab")):
+        if not low.endswith(APK_BUNDLE_EXT):
             out.append(a)
             continue
         try:
@@ -5267,10 +5271,14 @@ def _expand_apk_bundle(apks):
             continue
 
         def _rank(q):
+            # base 先落盘, split 后落盘, obb 最后: _apk_extract 是平铺覆盖写,
+            # 让 base 的条目先到位, 后续 split 的同名项才有机会覆盖成更具体的那份。
             b = os.path.basename(q).lower()
-            if q.lower().endswith(".apk"):
-                return 0 if "base" in b else 1
-            return 2
+            if not q.lower().endswith(".apk"):
+                return 3
+            if b.startswith("config.") or b.startswith("split_"):
+                return 2
+            return 0 if "base" in b else 1
         inner.sort(key=_rank)
         _log("容器 %s: 拆出 %d 个内部包(%s)" % (
             os.path.basename(a), len(inner),
