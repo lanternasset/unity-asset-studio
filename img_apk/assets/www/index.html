@@ -179,7 +179,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <button class="ghost" id="a-pickdir" onclick="apkPickDir()">选 xapk 目录（解压后那种）</button>
+    <button class="ghost" id="a-modprobe" onclick="modProbe()">Mod 探针（只读扫数值字段）</button>
   </div>
+  <div id="a-modout"></div>
   <input type="text" id="a-q" placeholder="搜：名称 / 拼音全拼 / 首字母 / 包名，如 wx、weixin、微信、tencent" oninput="apkFilterApps()">
   <div id="a-apps"></div>
   <div id="a-list"></div>
@@ -523,7 +525,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.32';
+var APP_VER = '1.2.0-beta.33';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1879,6 +1881,37 @@ function refreshApkPreview(){
 function apkPick(){
   if(window.AppBridge && AppBridge.pickApk) AppBridge.pickApk();
   else alert('当前壳版本不支持选 APK，请手动填路径');
+}
+
+// Mod 探针: 只读, 不建任务不改字节。扫 global-metadata.dat / Assembly-CSharp.dll
+// 里的字段名, 把像金币/生命/攻击这类数值的东西分好类列出来。
+async function modProbe(){
+  const paths = document.getElementById('a-apk').value.split('\n')
+                  .map(x=>x.trim()).filter(Boolean);
+  if(!paths.length){ alert('先选包或填路径'); return; }
+  if(!online){ alert('后端离线'); return; }
+  const box = document.getElementById('a-modout');
+  box.innerHTML = '<div class="hint">扫描中… 大包要几秒</div>';
+  try{
+    const r = await fetch(API + '/api/mod/probe', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({apk: paths[0], apks: paths})
+    });
+    const j = await r.json();
+    if(!j.ok){ box.innerHTML = '<div class="hint">' + (j.msg||'没扫到') + '</div>'; return; }
+    let h = '<div class="hint">' + j.engine + ' · ' + j.pkg
+          + ' · 字符串 ' + j.total_strings + ' · 命中 ' + j.hit
+          + ' · ' + j.note + '</div>';
+    h += '<div class="hint">' + j.payloads.map(p=>p.label + ' ' +
+         (p.size/1048576).toFixed(1) + 'MB').join(' / ') + '</div>';
+    j.cats.forEach(c=>{
+      h += '<div class="hint"><b>' + c.cat + '</b>（' + c.items.length + '）</div>';
+      h += '<div class="hint" style="word-break:break-all">' + c.items.join('、') + '</div>';
+    });
+    box.innerHTML = h;
+  }catch(e){
+    box.innerHTML = '<div class="hint">探针失败: ' + e + '</div>';
+  }
 }
 
 // 解压后的 xapk 是个目录, 文件选择器选不到, 走壳的 SAF 选目录

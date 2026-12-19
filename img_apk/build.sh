@@ -105,6 +105,22 @@ if [ -d ../../build_embed/pyroot ]; then
     || { echo "[x] runtime.zip 重打失败"; exit 1; }
   cp ../../build_embed/runtime.zip assets/runtime.zip
   echo "[rt] runtime.zip $(stat -c %s assets/runtime.zip) B  md5 $(md5sum assets/runtime.zip | cut -d' ' -f1)"
+
+  # ---------- 运行时戳必须由内容决定 ----------
+  # 病根: 以前 RT_STAMP 是 MainActivity 里手写的固定串, 忘改就静默不重解压,
+  # 结果 beta.29~beta.32 加的所有后端修复 (typetree 诊断 / XAPK 展开 / 自检 55 项)
+  # 一个都没进到用户手机 —— 界面显示新版, 跑的还是首次安装时的旧 pyroot。
+  # 现在打什么包就写什么戳, 想忘都忘不掉。
+  RTH=$(md5sum assets/runtime.zip | cut -d' ' -f1 | cut -c1-16)
+  mkdir -p src/com/unityimg/tool
+  {
+    printf 'package com.unityimg.tool;\n\n'
+    printf '/** build.sh 自动生成, 勿手改勿入库。runtime.zip md5 前 16 位。 */\n'
+    printf 'final class BuildStamp {\n'
+    printf '    static final String RT = "r-%s";\n' "$RTH"
+    printf '}\n'
+  } > src/com/unityimg/tool/BuildStamp.java
+  echo "[rt] RT_STAMP = r-$RTH"
 fi
 
 # ---------- 前端语法自检 ----------

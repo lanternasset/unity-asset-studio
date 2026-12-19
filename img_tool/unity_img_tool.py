@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.32"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.33"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -5265,6 +5265,122 @@ def _iter_pkgs_in_dir(d, depth=0):
     return out
 
 
+
+# ==================== Mod 探针（只读） ====================
+# 只管"看得见", 不改任何字节: 从 global-metadata.dat / Assembly-CSharp.dll 里把
+# 像数值的字段名捞出来给你看, 让你知道哪些东西是可控的、叫什么名字。
+# 真改数值涉及存档格式或运行时 hook, 每个游戏不同, 不做成一键 —— 那只能是假的。
+
+MOD_HINT_GROUPS = (
+    ("货币", ("gold", "coin", "gem", "diamond", "money", "cash", "credit",
+             "currency", "crystal", "buck", "token")),
+    ("生命", ("health", "hitpoint", "maxhp", "lives")),
+    ("攻击", ("attack", "atk", "damage", "dmg", "strength")),
+    ("防御", ("defense", "defence", "armor", "shield")),
+    ("等级", ("level", "rank", "tier")),
+    ("经验", ("exp", "experience")),
+    ("分数", ("score", "point", "combo")),
+    ("体力", ("energy", "stamina")),
+    ("票券", ("ticket", "voucher", "coupon")),
+)
+
+# 这些词太泛, 命中也不值得列, 否则列表里全是 levelLoader / pointLight 这种噪音
+MOD_NOISE = ("loader", "light", "pointlight", "leveldesign", "leveldata",
+             "experienceasset", "ticketid", "scoreboard")
+
+MOD_SCAN_CAP = 48 << 20
+
+
+def _mod_classify(names):
+    """把字段名按语义分组, 一组只留前 60 条, 免得几百条糊屏。"""
+    hits = {cat: [] for cat, _ in MOD_HINT_GROUPS}
+    seen = set()
+    for n in names:
+        low = n.lower()
+        if any(x in low for x in MOD_NOISE):
+            continue
+        for cat, keys in MOD_HINT_GROUPS:
+            if any(k in low for k in keys):
+                if (cat, low) in seen:
+                    continue
+                seen.add((cat, low))
+                if len(hits[cat]) < 60:
+                    hits[cat].append(n)
+                break
+    return [(c, v) for c, v in hits.items() if v]
+
+
+def _mod_members(zf):
+    """只挑真正装着逻辑的那几个 payload, 不碰贴图和音频。"""
+    out = []
+    for n in zf.namelist():
+        low = n.lower()
+        if low.endswith("global-metadata.dat"):
+            out.append(("IL2CPP metadata", n))
+        elif low.startswith("assets/bin/data/managed/") and low.endswith(".dll"):
+            b = os.path.basename(low)
+            if b in ("assembly-csharp.dll", "assembly-csharp-firstpass.dll"):
+                out.append(("Mono " + b, n))
+    return out
+
+
+def _mod_scan_one(pkg):
+    """扫一个包, 返回 (engine, payload列表, 命名字段表) 或 None。"""
+    if not os.path.isfile(pkg):
+        return None
+    try:
+        with zipfile.ZipFile(pkg) as zf:
+            mem = _mod_members(zf)
+            if not mem:
+                return None
+            engine = "IL2CPP" if any("metadata" in x[0] for x in mem) else "Mono"
+            names, got = set(), []
+            for label, member in mem:
+                try:
+                    info = zf.getinfo(member)
+                    if info.file_size <= 0 or info.file_size > (200 << 20):
+                        continue
+                    raw = zf.read(member)[:MOD_SCAN_CAP]
+                except Exception as e:
+                    _log("Mod 探针: 读 %s 失败 %r" % (label, e))
+                    continue
+                got.append({"label": label, "file": member, "size": info.file_size})
+                for b in re.findall(rb"[\x20-\x7e]{4,48}", raw):
+                    names.add(b.decode("ascii"))
+            return engine, got, sorted(names)
+    except Exception as e:
+        _log("Mod 探针: %s 打不开 %r" % (os.path.basename(pkg), e))
+        return None
+
+
+def _mod_probe(apks):
+    """入口: 支持单包 / 多包 / 解压后的 xapk 目录。只读, 不写任何文件。"""
+    cands = []
+    for a in apks:
+        if os.path.isdir(a):
+            cands.extend(x for x in _iter_pkgs_in_dir(a) if x.lower().endswith(".apk"))
+        else:
+            cands.append(a)
+    for pkg in cands:
+        r = _mod_scan_one(pkg)
+        if not r:
+            continue
+        engine, got, names = r
+        cats = _mod_classify(names)
+        return {
+            "ok": True,
+            "pkg": os.path.basename(pkg),
+            "engine": engine,
+            "payloads": got,
+            "total_strings": len(names),
+            "cats": [{"cat": c, "items": v} for c, v in cats],
+            "hit": sum(len(v) for _, v in cats),
+            "note": "只读扫描，未修改任何字节",
+        }
+    return {"ok": False, "msg": "这个包里没找到 global-metadata.dat 或 Assembly-CSharp.dll，"
+                                "不是 Unity 包，或者用了别的引擎"}
+
+
 def _expand_apk_bundle(apks):
     """xapk / apks / aab 是容器: 里面还有 base.apk + split_*.apk + .obb。
     拆到临时目录再把内部包一起送去扫描。.obb 本身是 zip, 里面现成的图/音能被通用分支抓到;
@@ -9201,6 +9317,26 @@ class Handler(BaseHTTPRequestHandler):
                              args=(_sprite_worker, src, images, cols, rows, fps, audio, loop, out, name, fw_in, fh_in),
                              daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out})); return
+
+        if self.path.startswith("/api/mod/probe"):
+            # 只读: 不建任务、不占 STATE、不落盘, 扫完就回。
+            cfg = self._read_cfg()
+            apks = []
+            for x in (cfg.get("apks") or []):
+                x = str(x or "").strip()
+                if x and x not in apks:
+                    apks.append(x)
+            one = str(cfg.get("apk") or "").strip()
+            if one and one not in apks:
+                apks.insert(0, one)
+            if not apks:
+                self._send(200, json.dumps({"ok": False, "msg": "请先选包或填路径"},
+                                           ensure_ascii=False)); return
+            try:
+                res = _mod_probe(apks)
+            except Exception as e:
+                res = {"ok": False, "msg": "探针出错: %r" % (e,)}
+            self._send(200, json.dumps(res, ensure_ascii=False)); return
 
         if self.path.startswith("/api/apk"):
             with LOCK:

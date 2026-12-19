@@ -120,7 +120,7 @@ PLAN = [
     ("i18n 覆盖", 0.25), ("流数据兜底", 0.05), ("像素反推兜底", 0.04), ("流式贴图直解", 0.05), ("贴图解链", 0.05),
     ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02),
     ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
-    ("兜底注入", 0.12), ("XAPK 容器展开", 0.15),
+    ("兜底注入", 0.12), ("XAPK 容器展开", 0.15), ("Mod 探针", 0.30),
 ]
 
 _T_START = time.time()
@@ -140,7 +140,7 @@ EXTRA = {}      # name -> {exp, act, etype, stack}：失败时留证据，别只
 NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
     "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
     "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
-    "XAPK 容器展开",
+    "XAPK 容器展开", "Mod 探针",
 }
 
 
@@ -1925,6 +1925,52 @@ if _BACKEND:
             import traceback as _tb19
             say("FAIL", "XAPK 容器展开", repr(e)[:200], etype=type(e).__name__,
                 stack=_tb19.format_exc())
+
+    # ---- 9.20 Mod 探针: 只读扫数值字段 --------------------------------
+    try:
+        _md = os.path.join(_TMP, "modcase")
+        os.makedirs(_md, exist_ok=True)
+        _fake_apk = os.path.join(_md, "fake_mod.apk")
+        # 造一个 IL2CPP 形态的包: 字段名藏在 global-metadata.dat 里
+        _fields = (b"\x00\x00playerGold\x00goldCount\x00maxHealth\x00attackPower"
+                   b"\x00enemyLevel\x00expGain\x00levelLoader\x00pointLight"
+                   b"\x00backgroundColor\x00diamondShop\x00")
+        import zipfile
+        with zipfile.ZipFile(_fake_apk, "w", zipfile.ZIP_DEFLATED) as _zf:
+            _zf.writestr("assets/bin/Data/Managed/Metadata/global-metadata.dat", _fields)
+            _zf.writestr("assets/bin/Data/Managed/Assembly-CSharp.dll", b"MZ\x00fake")
+            _zf.writestr("res/drawable/icon.png", b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        _r = U._mod_probe([_fake_apk])
+        assert _r.get("ok"), "探针没认出 IL2CPP 包: %r" % (_r.get("msg"),)
+        assert _r["engine"] == "IL2CPP", "引擎判定错: %s" % _r["engine"]
+        _cats = {c["cat"]: c["items"] for c in _r["cats"]}
+        assert "货币" in _cats and any("gold" in x.lower() for x in _cats["货币"]), \
+            "没捞出 gold 类字段: %r" % (_cats,)
+        assert "生命" in _cats, "没认 health"
+        assert "等级" in _cats, "没认 level"
+        _flat = [x.lower() for v in _cats.values() for x in v]
+        assert not any("levelloader" in x or "pointlight" in x for x in _flat), \
+            "噪音词没被过滤掉: %r" % (_flat,)
+        # 目录形态: 解压后的 xapk 目录也得认
+        _r2 = U._mod_probe([_md])
+        assert _r2.get("ok") and _r2["engine"] == "IL2CPP", "目录形态没认出来"
+        # 非 Unity 包必须老实说没有, 不能瞎编
+        _plain = os.path.join(_md, "plain.apk")
+        with zipfile.ZipFile(_plain, "w") as _zf2:
+            _zf2.writestr("classes.dex", b"dex\n035\x00")
+        _r3 = U._mod_probe([_plain])
+        assert not _r3.get("ok") and "没找到" in _r3.get("msg", ""), \
+            "非 Unity 包居然报成功: %r" % (_r3,)
+        say("PASS", "Mod 探针",
+            "IL2CPP metadata 扫字段 · 货币/生命/等级分组命中 · "
+            "levelLoader/pointLight 噪音被滤 · 目录形态同认 · "
+            "非 Unity 包老实报没有 · 全程只读不落盘")
+    except AssertionError as e:
+        say("FAIL", "Mod 探针", str(e))
+    except Exception as e:
+        import traceback as _tb20
+        say("FAIL", "Mod 探针", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb20.format_exc())
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)
