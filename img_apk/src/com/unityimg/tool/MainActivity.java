@@ -101,6 +101,7 @@ public class MainActivity extends Activity {
     private static final int REQ_IMG = 1001;
     private static final int REQ_AUDIO = 1002;
     private static final int REQ_APK = 1003;
+    private static final int REQ_DIR = 1004;     // 选目录: 解开的 xapk 就长这样
     private static final int REQ_TERMUX_PERM = 2001;
     private static final String TERMUX_PERM = "com.termux.permission.RUN_COMMAND";
 
@@ -633,6 +634,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 选目录: 解压后的 xapk 是一堆 config.*.apk 平铺, 用文件选择器选不到"目录",
+     *  必须走 SAF 的 OPEN_DOCUMENT_TREE, 再把 tree id 还原成真实路径给后端。 */
+    private void startPickDir() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_DIR);
+        } catch (Exception e) {
+            toast(L("无可用文件管理器", "No file manager available"));
+        }
+    }
+
+    /** SAF tree id -> 公共存储绝对路径。primary:Download/x 是主流形态,
+     *  外置卡是 1A2B-3C4D:xxx, home: 落在 Documents 下。解析不出来返回 null。 */
+    private String treeToPath(Uri uri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(uri);
+            if (docId == null) return null;
+            int i = docId.indexOf(':');
+            if (i < 0) return null;
+            String vol = docId.substring(0, i);
+            String rel = docId.substring(i + 1);
+            String root;
+            if ("primary".equalsIgnoreCase(vol)) {
+                root = Environment.getExternalStorageDirectory().getAbsolutePath();
+            } else if ("home".equalsIgnoreCase(vol)) {
+                root = Environment.getExternalStorageDirectory().getAbsolutePath() + "/Documents";
+            } else {
+                root = "/storage/" + vol;
+            }
+            String full = (rel == null || rel.isEmpty()) ? root : root + "/" + rel;
+            return new File(full).isDirectory() ? full : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -655,6 +694,16 @@ public class MainActivity extends Activity {
             if (data.getData() != null) {
                 String p = resolvePath(data.getData());
                 callback("onPickedAudio", p == null ? "null" : jsonStr(p));
+            }
+        } else if (requestCode == REQ_DIR) {
+            if (data != null && data.getData() != null) {
+                String p = treeToPath(data.getData());
+                if (p == null) {
+                    toast(L("取不到该目录的真实路径，请手动填写（如 /storage/emulated/0/Download/xxx.xapk）",
+                    "Cannot resolve this folder - type the path manually"));
+                } else {
+                    callback("onPickedApk", jsonStr(p));
+                }
             }
         } else if (requestCode == REQ_APK) {
             if (data.getData() != null) {
@@ -1142,6 +1191,13 @@ public class MainActivity extends Activity {
         public void pickApk() {
             runOnUiThread(new Runnable() {
                 @Override public void run() { startPickApk(); }
+            });
+        }
+
+        @JavascriptInterface
+        public void pickDir() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { startPickDir(); }
             });
         }
 

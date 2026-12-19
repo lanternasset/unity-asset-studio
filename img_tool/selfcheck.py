@@ -172,9 +172,21 @@ def say(state, name, detail="", exp=None, act=None, etype=None, stack=None):
     print(line, flush=True)
 
 
+# 版本号必须出现在第一行: 用户装了旧包却以为在测新版, 是反复发生的误会。
+# 项数也能自证 —— 55 项/6 条门槛就是 beta.31 之后, 54 项/5 条是之前。
 if IS_FULL:
-    print("[INFO] 完整功能测试 %d 项 · x86 基准约 %.1fs · 手机通常 3~5 倍"
-          % (len(PLAN), sum(c for _, c in PLAN)), flush=True)
+    _ver0 = "?"
+    try:
+        _vf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unity_img_tool.py")
+        with open(_vf, encoding="utf-8") as _fh:
+            for _ln in _fh:
+                if _ln.startswith("VERSION"):
+                    _ver0 = _ln.split("or")[-1].strip().strip('"').strip("'")
+                    break
+    except Exception:
+        _ver0 = os.environ.get("UAL_VER") or "?"
+    print("[INFO] Unity Asset Studio %s · 完整功能测试 %d 项 · x86 基准约 %.1fs · 手机通常 3~5 倍"
+          % (_ver0, len(PLAN), sum(c for _, c in PLAN)), flush=True)
 else:
     print("[INFO] 快检 %d 项(不带 API/容器/i18n)" % QUICK_N, flush=True)
 

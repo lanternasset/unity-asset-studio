@@ -177,6 +177,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" id="a-apps-btn" onclick="apkListApps()">读取已安装应用</button>
     <button class="ghost" id="a-scanlist" onclick="apkScanList()">扫描存储里的 apk</button>
   </div>
+  <div class="row">
+    <button class="ghost" id="a-pickdir" onclick="apkPickDir()">选 xapk 目录（解压后那种）</button>
+  </div>
   <input type="text" id="a-q" placeholder="搜：名称 / 拼音全拼 / 首字母 / 包名，如 wx、weixin、微信、tencent" oninput="apkFilterApps()">
   <div id="a-apps"></div>
   <div id="a-list"></div>
@@ -520,7 +523,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.30';
+var APP_VER = '1.2.0-beta.32';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1876,6 +1879,12 @@ function refreshApkPreview(){
 function apkPick(){
   if(window.AppBridge && AppBridge.pickApk) AppBridge.pickApk();
   else alert('当前壳版本不支持选 APK，请手动填路径');
+}
+
+// 解压后的 xapk 是个目录, 文件选择器选不到, 走壳的 SAF 选目录
+function apkPickDir(){
+  if(window.AppBridge && AppBridge.pickDir) AppBridge.pickDir();
+  else alert('当前壳版本不支持选目录，请手动填绝对路径');
 }
 
 function onPickedApk(p){
