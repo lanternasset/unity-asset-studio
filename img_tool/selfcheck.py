@@ -1915,10 +1915,24 @@ if _BACKEND:
                 shutil.rmtree(U._BUNDLE_STAGES.pop(), ignore_errors=True)
             assert not [d for d in _left19 if os.path.isdir(d)], "展开目录没被清掉"
 
+            # 入口校验必须真的对: 目录放行(解压后的 xapk), 文件按扩展名, 不存在/相对路径拒
+            _dchk = os.path.join(_TMP, "xapkdir_chk")
+            os.makedirs(_dchk, exist_ok=True)
+            _ok, _ = U._apk_entry_ok(_dchk)
+            assert _ok, "解压后的 xapk 目录被入口拒了, 选文件夹就是摆设"
+            _fok = os.path.join(_TMP, "entry_ok.xapk")
+            open(_fok, "wb").write(b"PK\x03\x04")
+            assert U._apk_entry_ok(_fok)[0], ".xapk 文件被入口拒了"
+            _bad = os.path.join(_TMP, "entry_bad.txt")
+            open(_bad, "wb").write(b"x")
+            assert not U._apk_entry_ok(_bad)[0], ".txt 竟然被放行"
+            assert not U._apk_entry_ok(os.path.join(_TMP, "nope.apk"))[0], "不存在的路径被放行"
+            assert not U._apk_entry_ok("relative/x.apk")[0], "相对路径被放行"
             say("PASS", "XAPK 容器展开",
                 "合成容器 base+2split+1obb · 展开 4 个 · 序列化 3(跨 2 个包) · "
                 "直读 2 · res/lib 不误收 · 改后缀 .zip 能拆 · 解开成目录也能扫(含子目录 obb) · "
-                "扫描列表折叠成 1 条 · 普通 zip/apk 原样透传 · 目录已清")
+                "扫描列表折叠成 1 条 · 普通 zip/apk 原样透传 · 目录已清 · "
+                "入口准入: 目录/.xapk 放行, .txt/不存在/相对路径拒")
         except AssertionError as e:
             say("FAIL", "XAPK 容器展开", str(e))
         except Exception as e:

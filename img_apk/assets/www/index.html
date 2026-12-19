@@ -178,7 +178,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" id="a-scanlist" onclick="apkScanList()">扫描存储里的 apk</button>
   </div>
   <div class="row">
-    <button class="ghost" id="a-pickdir" onclick="apkPickDir()">选 xapk 目录（解压后那种）</button>
+    <button class="ghost" id="a-pickdir" onclick="apkPickDir()">选文件夹（仅已解压时用）</button>
     <button class="ghost" id="a-modprobe" onclick="modProbe()">Mod 探针（只读扫数值字段）</button>
   </div>
   <div id="a-modout"></div>
@@ -186,9 +186,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   <div id="a-apps"></div>
   <div id="a-list"></div>
   <label>APK 路径（选中后自动填入，也可手填绝对路径）</label>
-  <input type="text" id="a-apk" placeholder="/storage/emulated/0/Download/xxx.apk">
+  <input type="text" id="a-apk" placeholder="整包直选不用解压：/storage/emulated/0/Download/xxx.xapk">
   <div class="row">
-    <button class="ghost" id="a-pick" onclick="apkPick()">用文件管理器选 APK</button>
+    <button class="ghost" id="a-pick" onclick="apkPick()">选包（.apk / .xapk / .apks / .aab）</button>
   </div>
   <label>加密 Key（可选，AES-128 的 16 字节）</label>
   <input type="text" id="a-key" placeholder="32 位 hex 或 16 个字符，留空 = 包没加密">
@@ -257,7 +257,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" onclick="nativeCheck()">检测内核</button>
     <button class="ghost" onclick="nativeBuild(this)">编译解码内核</button>
   </div>
-  <div class="tip">流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab，或改名成 .zip 的同类容器，都会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。拆完没有内部包就按普通包处理，不会误伤。也可直接在路径框填解压后的 xapk 目录（里面一串 config.*.apk 那种），后端会把目录里的包一起去扫；扫描列表里这类目录会折叠成一条，别去点单个 config.zh.apk，那里面只有语言资源。</div>
+  <div class="tip"><b>xapk / apks / aab 直接选整包，不用先解压</b> —— 工具自己拆出 base.apk、19 个 config.*.apk 和 .obb 一起扫。已解压成目录的也能填，但没必要。流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab，或改名成 .zip 的同类容器，都会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。拆完没有内部包就按普通包处理，不会误伤。也可直接在路径框填解压后的 xapk 目录（里面一串 config.*.apk 那种），后端会把目录里的包一起去扫；扫描列表里这类目录会折叠成一条，别去点单个 config.zh.apk，那里面只有语言资源。</div>
 </div>
 
 <!-- ============ 导出 ============ -->
@@ -525,7 +525,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.33';
+var APP_VER = '1.2.0-beta.34';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1937,13 +1937,21 @@ async function apkScanList(){
   }catch(e){ box.innerHTML = '<div class="tip">后端离线，无法扫描</div>'; }
 }
 
+// 列表后缀: 让"整包直接选"这件事在列表里就看得见, 而不是逼人先解压
+function apkTag(it){
+  if(it.dir) return '（'+it.count+' 个分包）';
+  const n = (it.name||'').toLowerCase();
+  if(n.endsWith('.xapk')||n.endsWith('.apks')||n.endsWith('.aab')) return '（整包，选中自动拆）';
+  return '';
+}
+
 function renderApkList(){
   const box = document.getElementById('a-list');
   if(!apkItems.length){ box.innerHTML = '<div class="tip">没扫到 apk。可点「选择 APK」，或手动填绝对路径。</div>'; return; }
   box.innerHTML = apkItems.map((it,i)=>
     '<div class="lib-row" onclick="apkChoose('+i+')">'+
       '<div class="ico">'+(it.dir?'📁':'📦')+'</div>'+
-      '<div class="meta"><div class="t">'+esc(it.name)+(it.dir?'（'+it.count+' 个分包）':'')+'</div><div class="s">'+esc(it.path)+'</div></div>'+
+      '<div class="meta"><div class="t">'+esc(it.name)+apkTag(it)+'</div><div class="s">'+esc(it.path)+'</div></div>'+
       '<div class="act"><span class="s">'+fmtSize(it.size)+'</span></div>'+
     '</div>').join('');
 }

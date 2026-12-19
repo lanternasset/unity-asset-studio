@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.33"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.34"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -5353,6 +5353,22 @@ def _mod_scan_one(pkg):
         return None
 
 
+def _apk_entry_ok(a):
+    """直解入口的准入判据: 文件按扩展名放行, 目录直接放行(解压后的 xapk)。
+
+    抽出来是为了让自检能验真, 而不是验一句永远为真的断言。
+    返回 (ok, 原因)。"""
+    if not a or not os.path.isabs(a):
+        return False, "路径必须绝对: %s" % (a,)
+    if os.path.isdir(a):
+        return True, ""
+    if os.path.isfile(a):
+        if not a.lower().endswith(APK_ACCEPT_EXT):
+            return False, "只接受 apk/zip/xapk/apks/aab 或目录: " + os.path.basename(a)
+        return True, ""
+    return False, "路径不存在: %s" % (a,)
+
+
 def _mod_probe(apks):
     """入口: 支持单包 / 多包 / 解压后的 xapk 目录。只读, 不写任何文件。"""
     cands = []
@@ -9354,10 +9370,11 @@ class Handler(BaseHTTPRequestHandler):
             if not apks:
                 self._send(200, json.dumps({"ok": False, "msg": "请先选择 APK 或填写路径"})); return
             for a in apks:
-                if not os.path.isabs(a) or not os.path.isfile(a):
-                    self._send(200, json.dumps({"ok": False, "msg": "文件不存在: " + a})); return
-                if not a.lower().endswith(APK_ACCEPT_EXT):
-                    self._send(200, json.dumps({"ok": False, "msg": "只接受 apk/zip/xapk/apks/aab: " + os.path.basename(a)})); return
+                # 解压后的 xapk 是目录, 不是文件 —— 原来这里只认 isfile,
+                # 前端"选文件夹"填进来的路径会被当场拒掉, 按钮等于是摆设。
+                _ok, _why = _apk_entry_ok(a)
+                if not _ok:
+                    self._send(200, json.dumps({"ok": False, "msg": _why})); return
             apk = apks[0]
             # 只在入口做"够不够空间"的快速判断(读中央目录, 不解压);
             # 真正的解压交给 worker, 否则 10GB 的 xapk 会把 HTTP 响应和界面一起堵死。
