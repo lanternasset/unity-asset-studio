@@ -1860,6 +1860,40 @@ if _BACKEND:
             _ex19p = U._expand_apk_bundle([_plainzip])
             assert _ex19p == [_plainzip], "普通 zip 被当容器拆了: %r" % (_ex19p,)
 
+            # 解开的 xapk 目录(文件管理器点"解压"之后的样子): 零拷贝直接扫
+            _dir19 = os.path.join(_d19, "unpacked.xapk")
+            os.makedirs(_dir19, exist_ok=True)
+            for _f in ("com.test.game.apk", "config.arm64_v8a.apk", "config.xxhdpi.apk"):
+                shutil.copyfile(os.path.join(_d19, _f), os.path.join(_dir19, _f))
+            _sub19 = os.path.join(_dir19, "Android", "obb", "com.test.game")
+            os.makedirs(_sub19, exist_ok=True)
+            shutil.copyfile(os.path.join(_d19, "main.1.com.test.game.obb"),
+                            os.path.join(_sub19, "main.1.com.test.game.obb"))
+            with open(os.path.join(_dir19, "icon.png"), "wb") as _f:
+                _f.write(b"\x89PNG\r\n\x1a\n")
+            with open(os.path.join(_dir19, "manifest.json"), "w") as _f:
+                _f.write('{"x":1}')
+            _ex19d = U._expand_apk_bundle([_dir19])
+            assert len(_ex19d) == 4, \
+                "目录只认出 %d 个包, 期望 4(3 apk + 子目录里 1 obb): %r" % (
+                    len(_ex19d), [os.path.basename(x) for x in _ex19d])
+            assert not any(x.lower().endswith((".png", ".json")) for x in _ex19d), \
+                "目录里的 icon.png / manifest.json 被当成包了"
+            _r19d = U._apk_scan_zip(_ex19d)
+            assert "Unity/IL2CPP" in _r19d["engine"], "目录形态引擎判定 %r" % _r19d["engine"]
+            assert len(_r19d["serials"]) == 3, \
+                "目录形态序列化 %d 个, 期望 3(子目录 obb 要递归进来)" % len(_r19d["serials"])
+
+            # 扫描列表要把这种目录折叠成一条, 而不是列 22 条 config.xx.apk
+            _fl19 = U._apk_find([_d19])
+            # 夹具根目录下也摊着 4 个包, 它同样会被折叠, 所以按路径找而不是取第一条
+            _dirrow = [x for x in _fl19 if x.get("dir") and x["path"] == _dir19]
+            assert _dirrow, "解开的分包目录没被折叠成一条(列表里只会是一堆 config.*.apk)"
+            assert _dirrow[0]["count"] == 3, "折叠计数 %r, 期望 3" % _dirrow[0]["count"]
+            assert not [x for x in _fl19
+                        if os.path.dirname(x["path"]) == _dir19 and not x.get("dir")], \
+                "目录里的单包还留在列表里, 会让人点错"
+
             # 清理: 展开目录登记进 _BUNDLE_STAGES, 收尾要被删掉
             assert len(U._BUNDLE_STAGES) >= 2, \
                 "展开目录没登记(只 %d 个), 收尾会漏清" % len(U._BUNDLE_STAGES)
@@ -1871,7 +1905,8 @@ if _BACKEND:
 
             say("PASS", "XAPK 容器展开",
                 "合成容器 base+2split+1obb · 展开 4 个 · 序列化 3(跨 2 个包) · "
-                "直读 2 · res/lib 不误收 · 改后缀 .zip 同样能拆 · 普通 zip/apk 原样透传 · 目录已清")
+                "直读 2 · res/lib 不误收 · 改后缀 .zip 能拆 · 解开成目录也能扫(含子目录 obb) · "
+                "扫描列表折叠成 1 条 · 普通 zip/apk 原样透传 · 目录已清")
         except AssertionError as e:
             say("FAIL", "XAPK 容器展开", str(e))
         except Exception as e:

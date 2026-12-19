@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.29"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.30"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -4711,7 +4711,7 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         with LOCK:
             STATE["phase"] = "unpack"
         _log("目标: " + " + ".join(apks))
-        if any(a.lower().endswith(APK_BUNDLE_EXT) for a in apks):
+        if any(os.path.isdir(a) or a.lower().endswith(APK_BUNDLE_EXT) for a in apks):
             apks = _expand_apk_bundle(apks)
             _log("容器展开后待扫: " + ", ".join(os.path.basename(x) for x in apks))
         info = _apk_scan_zip(apks)
@@ -4915,10 +4915,12 @@ def _stage_safe(p):
     return rp
 
 
-def _apk_find():
-    """扫公共存储常见位置下的 .apk, 供前端列表选择。"""
+def _apk_find(roots=None):
+    """扫公共存储常见位置下的 .apk, 供前端列表选择。
+
+    roots 只在自检里传, 真机走 APK_SCAN_ROOTS。"""
     out, seen = [], set()
-    for root in APK_SCAN_ROOTS:
+    for root in (roots or APK_SCAN_ROOTS):
         if not os.path.isdir(root):
             continue
         base_depth = root.rstrip("/").count("/")
@@ -4948,6 +4950,32 @@ def _apk_find():
                     break
             if len(out) >= APK_SCAN_MAX:
                 break
+    # 解开的 xapk 目录: 同一层躺着 config.*.apk / split_*.apk 就说明是分发包被
+    # 解压了。单独列 22 条 config.xx.apk 会让人点错 —— 点中 config.th.apk 只有
+    # 80KB 语言资源, 一个素材都解不出, 还以为工具坏了。折叠成一条目录条目,
+    # 前端点它就把目录路径填进去, 后端整目录一起扫。
+    try:
+        _by_dir, _drop, _add = {}, set(), []
+        for _it in out:
+            _by_dir.setdefault(os.path.dirname(_it["path"]), []).append(_it)
+        for _d, _its in _by_dir.items():
+            if len(_its) < 3:
+                continue
+            if not any(re.match(r"^(config\.|split_)", os.path.basename(x["path"]).lower())
+                       for x in _its):
+                continue
+            for _x in _its:
+                _drop.add(_x["path"])
+            _add.append({"path": _d, "name": os.path.basename(_d) or _d,
+                         "size": sum(x["size"] for x in _its),
+                         "mtime": max(x["mtime"] for x in _its),
+                         "dir": True, "count": len(_its)})
+        if _add:
+            out = [x for x in out if x["path"] not in _drop] + _add
+    except Exception as _fe:
+        # 折叠失败就退回逐个列出, 不影响能用, 但得留一句原因,
+        # 不然列表里突然多出 22 条 config.xx.apk 又不知道是谁干的。
+        _log("[警告] 分包目录折叠失败(列表会退回逐个列出): " + repr(_fe)[:90])
     out.sort(key=lambda x: -x["mtime"])
     return out
 
@@ -5204,12 +5232,60 @@ def _sz(n):
     return "%d B" % n
 
 
+def _pkg_rank(q):
+    """分包落盘顺序: base > 普通 apk > config.*/split_* > obb/zip。
+    _apk_extract 是平铺覆盖写, base 先到位, split 才有机会覆盖成更具体的那份。"""
+    b = os.path.basename(q).lower()
+    if not b.endswith(".apk"):
+        return 3
+    if b.startswith("config.") or b.startswith("split_"):
+        return 2
+    return 0 if "base" in b else 1
+
+
+def _iter_pkgs_in_dir(d, depth=0):
+    """解开的 xapk 目录: 平铺一堆 com.xxx.apk / config.*.apk / obb。
+    只收包文件, icon.png / manifest.json 这些不收; 也认子目录
+    (Android/obb/<pkg>/main.1.xxx.obb 那种结构)。零拷贝, 直接引用原路径。"""
+    out = []
+    if depth > 3:
+        return out
+    try:
+        names = sorted(os.listdir(d))
+    except Exception:
+        return out
+    for fn in names:
+        if fn.startswith("."):
+            continue
+        p = os.path.join(d, fn)
+        if os.path.isdir(p):
+            out.extend(_iter_pkgs_in_dir(p, depth + 1))
+        elif fn.lower().endswith((".apk", ".obb", ".zip", ".apks")):
+            out.append(p)
+    return out
+
+
 def _expand_apk_bundle(apks):
     """xapk / apks / aab 是容器: 里面还有 base.apk + split_*.apk + .obb。
     拆到临时目录再把内部包一起送去扫描。.obb 本身是 zip, 里面现成的图/音能被通用分支抓到;
     素材全在 split 里、base.apk 只有壳的包, 不做这一步就什么都解不出来。"""
     out = []
     for a in apks:
+        # 解开的 xapk 目录(文件管理器里点"解压"之后的样子): 不用复制任何东西,
+        # 直接把里面的 com.xxx.apk / config.*.apk / obb 当多分包送进去扫。
+        # 以前这里只认容器文件, 传目录 zipfile 直接抛异常, 结果一个包都读不了。
+        if os.path.isdir(a):
+            _inner0 = _iter_pkgs_in_dir(a)
+            if not _inner0:
+                _log("目录里没有 apk/obb, 跳过: " + os.path.basename(a))
+                continue
+            _inner0.sort(key=_pkg_rank)
+            _log("目录 %s: 找到 %d 个包(%s)"
+                 % (os.path.basename(a), len(_inner0),
+                    ", ".join(os.path.basename(x) for x in _inner0[:4])
+                    + ("…" if len(_inner0) > 4 else "")))
+            out.extend(_inner0)
+            continue
         low = a.lower()
         if not low.endswith(APK_BUNDLE_EXT):
             out.append(a)
@@ -5270,16 +5346,7 @@ def _expand_apk_bundle(apks):
             out.append(a)
             continue
 
-        def _rank(q):
-            # base 先落盘, split 后落盘, obb 最后: _apk_extract 是平铺覆盖写,
-            # 让 base 的条目先到位, 后续 split 的同名项才有机会覆盖成更具体的那份。
-            b = os.path.basename(q).lower()
-            if not q.lower().endswith(".apk"):
-                return 3
-            if b.startswith("config.") or b.startswith("split_"):
-                return 2
-            return 0 if "base" in b else 1
-        inner.sort(key=_rank)
+        inner.sort(key=_pkg_rank)
         _log("容器 %s: 拆出 %d 个内部包(%s)" % (
             os.path.basename(a), len(inner),
             ", ".join(os.path.basename(x) for x in inner[:4]) + ("…" if len(inner) > 4 else "")))
