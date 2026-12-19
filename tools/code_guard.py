@@ -16,7 +16,7 @@ import json
 import os
 import platform
 import re
-import subprocess
+import subprocess, shutil
 import sys
 import zipfile
 from collections import Counter
@@ -138,9 +138,13 @@ class PyGuard(ast.NodeVisitor):
                 recv = t.value
                 if isinstance(recv, ast.Name) and recv.id in ("self", "cls"):
                     continue   # 普通 Python 对象自己的字段, 不是 Unity 的只读属性
+                # 消息不能写死"必抛 AttributeError": UnityPy 1.25.4 实测
+                # image_data 可写、property=False, 自检第 40 项白纸黑字写着"可写"。
+                # 规则要拦的是"绕过流数据兜底", 不是某个版本的属性只读性。
                 emit("PY_READONLY_IMAGE_DATA", "FAIL", self.path, node.lineno,
-                     f"对只读属性 .{t.attr} 赋值，真实 UnityPy 会抛 AttributeError 并被吞",
-                     "不要赋值 image_data；直接把 _stream_bytes 返回的 raw 传给解码/fallback")
+                     f"直接给 .{t.attr} 赋值会绕过 _stream_bytes 流数据兜底，"
+                     "且不同 UnityPy 版本可写性不一致(1.25.4 实测可写、property=False)",
+                     "不要赋值 image_data；把 _stream_bytes 返回的 raw 直接传给解码/fallback")
             if isinstance(t, ast.Name):
                 # 顶层重复赋值检查已移除: scan_python_file 不给节点挂 parent,
                 # 原来的 hasattr 判断恒为 False, 这段从写下来那天起就没执行过。
@@ -153,6 +157,18 @@ class PyGuard(ast.NodeVisitor):
                 emit("PY_AUDIO_BIN", "FAIL", self.path, node.lineno,
                      "音频扩展名白名单包含 .bin，会把大纹理 .bin 当音频",
                      "移除 .bin，改用 magic（OggS/RIFF/ID3/fLaC/FSB5）判断音频", repr(vals))
+        self.generic_visit(node)
+
+    def visit_Call(self, node):
+        # setattr 一样能绕过流数据兜底, 只查 ast.Attribute 会漏
+        fn = node.func
+        fname = fn.id if isinstance(fn, ast.Name) else ""
+        if fname == "setattr" and len(node.args) >= 2:
+            a1 = node.args[1]
+            if isinstance(a1, ast.Constant) and a1.value == "image_data":
+                emit("PY_READONLY_IMAGE_DATA", "FAIL", self.path, node.lineno,
+                     "setattr(..., 'image_data', ...) 同样绕过 _stream_bytes 流数据兜底",
+                     "改用 _stream_bytes 取 raw 直接解码；不要回写对象属性")
         self.generic_visit(node)
 
     def visit_Dict(self, node):
@@ -194,7 +210,10 @@ class PyGuard(ast.NodeVisitor):
                 (isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant) and s.value.value is None)
                 for s in body
             )
-            only_continue = all(isinstance(s, (ast.Continue, ast.Break)) for s in body)
+            # pass; continue 这种混写, 旧判据两个都不成立 -> 直接漏掉。
+            # 判据改成"全是 Pass/Continue/Break, 且至少有一个跳转", 让混写也归到 SILENT_CONTINUE。
+            only_continue = (all(isinstance(s, (ast.Pass, ast.Continue, ast.Break)) for s in body)
+                             and any(isinstance(s, (ast.Continue, ast.Break)) for s in body))
             if node.type is None and not has_raise:
                 emit("PY_BARE_EXCEPT", "FAIL", self.path, node.lineno,
                      "裸 except 会吞掉 KeyboardInterrupt/SystemExit/编程错误",
@@ -266,6 +285,14 @@ def scan_python_file(path):
     # 给节点补 parent 简化顶层赋值判断（可选）
     PyGuard(path, text).visit(tree)
 
+    # APK 直解入口只认 isfile: .xapk 拆包与"解压后的 xapk 目录"都会被当场拒掉。
+    # 这不是假设 —— beta.33 真栽在这里, 前端"选文件夹"按钮填进去直接被 API 打回。
+    if "APK_ACCEPT_EXT" in text and "isfile(" in text and "_apk_entry_ok" not in text:
+        _ln = next((i for i, l in enumerate(text.splitlines(), 1) if "isfile(" in l), 0)
+        emit("PY_APK_ENTRY_ISFILE", "FAIL", path, _ln,
+             "APK 入口用 os.path.isfile 判死, 解压后的 xapk 目录会被直接拒掉",
+             "抽出 _apk_entry_ok(a): 目录放行, 文件按扩展名, 不存在/相对路径拒; 路由与自检共用")
+
     # 轻量正则：zip 解压穿越风险
     for i, line in enumerate(text.splitlines(), 1):
         if "extractall(" in line and "safe" not in line.lower() and "commonpath" not in line.lower():
@@ -323,11 +350,55 @@ def scan_js_file(path):
             emit("JS_SUCCESS_BOOL_AS_COUNT", "WARN", path, i,
                  "成功计数附近出现 success，确认不是把布尔 success:true 当数量渲染",
                  "接口布尔用 ok/accepted；计数用 success_count/failed_count，前端 Number() 兜底")
-    for name, c in decls.items():
-        if c > 1:
-            emit("JS_DUP_DECL", "WARN", path, decl_lines[name],
-                 f"同一文件 let/const 重复声明 {name} × {c}（可能作用域不同，需确认）",
-                 "去重或确认不是死代码/遮蔽")
+    dup = [(n, c, decl_lines[n]) for n, c in decls.items() if c > 1]
+    if dup:
+        # 每个文件只报一条: 这条规则纯正则、不做作用域分析, 逐变量报会让 baseline
+        # 随一次无关改动整片失效(变量名从 ×21 变 ×22, key 就变了)。
+        # message 固定, 变量明细放 evidence, baseline 才能稳定生效。
+        first = min(dup, key=lambda x: x[2])
+        emit("JS_DUP_DECL", "WARN", path, first[2],
+             "同一文件存在 let/const 重复声明（纯正则无作用域分析，需人工确认）",
+             "优先给巨型内联脚本做作用域化拆分；新增的非 vendor 文件不允许出现",
+             ", ".join(f"{n}×{c}" for n, c, _ in sorted(dup)[:12])
+             + (" …" if len(dup) > 12 else ""))
+
+
+def scan_frontend(repo):
+    """前端文案与后端能力对不上, 是用户直接受害的那类 bug。
+
+    后端早就自动拆 .xapk, 界面却写"解压后那种", 等于教用户先手动解压一遍。
+    这类错误纯靠人眼是很难发现的 —— 因为两边单看都没错。
+    """
+    root = Path(repo)
+    for hp in list(root.rglob("index.html")):
+        sp = str(hp).replace("\\", "/")
+        if "/build/" in sp or "/node_modules/" in sp:
+            continue
+        try:
+            text = hp.read_text(encoding="utf-8", errors="replace")
+        except Exception as _re:
+            print(f"[警告] 读不动前端文件 {hp}: {_re!r}", file=sys.stderr)
+            continue
+        if ".xapk" not in text.lower():
+            continue
+        # 先把否定式表述剥掉: "不用先解压""无需解压"本身就是在明确"不必解压",
+        # 直接 find("先解压") 会把它当成误导文案 —— 规则误报一次就没人信了。
+        _scan = re.sub(r"(不(用|需|必|要)?|无(需|须)|免)(先)?解压(一遍|包)?", "", text)
+        bad_copy = ("解压后那种", "先解压", "手动解压", "自行解压")
+        for b in bad_copy:
+            idx = _scan.find(b)
+            if idx >= 0:
+                ln = _scan[:idx].count("\n") + 1
+                emit("UI_XAPK_MISLEADING_COPY", "FAIL", hp, ln,
+                     f"文案出现「{b}」, 但后端支持 .xapk/.apks/.aab 整包自动拆包",
+                     "删掉教人解压的说法, 主按钮文案直接写 .xapk/.apks/.aab")
+                break
+        m = re.search(r'onclick="apkPick\(\)"[^>]*>([^<]*)<', text)
+        if m and ".xapk" not in m.group(1).lower():
+            ln = text[:m.start()].count("\n") + 1
+            emit("UI_XAPK_MISLEADING_COPY", "WARN", hp, ln,
+                 f"选包主按钮文案「{m.group(1).strip()}」没提 .xapk, 用户会以为要自己解压",
+                 "主按钮写全：选包（.apk / .xapk / .apks / .aab）")
 
 
 # ---------------- selfcheck fake-green checks ----------------
@@ -349,35 +420,138 @@ def scan_selfcheck(path):
     if "汇总:" not in text and "PASS=" not in text:
         emit("SELFCHECK_NO_SUMMARY", "WARN", path, 0, "自检未发现汇总输出格式")
 
+    # 关键项防删: 这些断言是真事故之后补上去的, 被人"顺手删掉"就静默失效。
+    # 缺任何一个都算 FAIL —— 自检本身的覆盖范围也得有门禁看着。
+    must = {
+        "_apk_entry_ok": "APK 入口准入（目录/.xapk 放行, .txt/不存在/相对路径拒）",
+        "XAPK 容器展开": "XAPK 容器展开(含解压目录与折叠)",
+        "entry_bad": ".txt 被入口拒的断言",
+        "nope.apk": "不存在的路径被入口拒的断言",
+        "relative/": "相对路径被入口拒的断言",
+        "贴图硬门槛": "贴图硬门槛",
+        "兜底注入": "兜底注入",
+        "依赖闭包": "依赖闭包",
+    }
+    missing = [k for k in must if k not in text]
+    if missing:
+        emit("SELFCHECK_XAPK_COVERAGE", "FAIL", path, 0,
+             "自检缺关键项断言: " + ", ".join(f"{k}({must[k]})" for k in missing),
+             "这些项对应真实事故, 只能改不能删; 真要下线请同步改这条规则并说明")
+
 
 # ---------------- version / APK checks ----------------
 
 def extract_versions(repo):
+    # 这个项目是手工 ecj+d8+aapt2+apksigner 构建, AndroidManifest.xml 与 build.sh
+    # 都在 img_apk/ 子目录里。原来只扫 repo 根, 等于一个版本号都看不到。
+    names = {"VERSION", "version.txt", "AndroidManifest.xml", "build.gradle",
+             "build.gradle.kts", "build.sh", "patch_build.py", "index.html"}
     files = []
-    for name in ("VERSION", "version.txt", "AndroidManifest.xml", "build.gradle", "build.gradle.kts", "build.sh", "patch_build.py"):
-        p = Path(repo) / name
-        if p.exists():
-            files.append(p)
+    for p in Path(repo).rglob("*"):
+        try:
+            if not p.is_file() or p.name not in names:
+                continue
+        except OSError as _oe:
+            print(f"[警告] os.stat 失败 {p}: {_oe!r}", file=sys.stderr)
+            continue
+        sp = str(p).replace("\\", "/")
+        if "/build/" in sp or "/node_modules/" in sp or "/.git/" in sp or "/build_embed/" in sp:
+            continue
+        files.append(p)
     found = []
     for p in files:
         text = p.read_text(encoding="utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
+            # 构建脚本里 sed/re.sub 的模式串会把 versionName=... 的写法本身写进文件,
+            # 原来连"[^"这种半截正则都被当成版本号, 直接触发 VER_AMBIGUOUS 误报。
+            if any(t in line for t in ("sed ", "re.sub", "finditer", "replace(", "s/version")):
+                continue
+            # <?xml version="1.0"?> 会被 VERSION\s*[:=] 当成版本号(re.I 忽略大小写)
+            if "<?xml" in line or "xml version" in line.lower():
+                continue
             for pat in (
                 r'android:versionName\s*=\s*["\']([^"\']+)["\']',
                 r'versionName\s*[:=]\s*["\']([^"\']+)["\']',
                 r'VERSION\s*[:=]\s*["\']([^"\']+)["\']',
+                r"var\s+APP_VER\s*=\s*'([^']+)'",
                 r'\bVER\s*[:=]\s*["\']?([0-9]+\.[0-9]+\.[0-9]+[^\s"\']*)',
             ):
                 for m in re.finditer(pat, line, re.I):
-                    found.append((p, i, m.group(1)))
+                    v = m.group(1)
+                    # 版本号必须从数字开头, 排掉正则片段与纯 SDK 数字
+                    if not re.match(r"^\d+\.\d+", v):
+                        continue
+                    found.append((p, i, v))
     return found
 
 
-def scan_versions(repo, apk=None):
+def _expected_version(repo):
+    """版本号的唯一来源: 有 VERSION 用它, 否则用 AndroidManifest 的 versionName。
+
+    本项目是手工 aapt2 构建, 版本只写在 img_apk/AndroidManifest.xml,
+    根目录从来没有 VERSION 文件 —— 原来 expected 恒为 None, 一致性检查等于没开。
+    """
     vf = Path(repo) / "VERSION"
-    expected = None
     if vf.exists():
-        expected = vf.read_text(encoding="utf-8", errors="replace").strip().splitlines()[0].strip()
+        return vf.read_text(encoding="utf-8", errors="replace").strip().splitlines()[0].strip()
+    for mf in Path(repo).rglob("AndroidManifest.xml"):
+        sp = str(mf).replace("\\", "/")
+        if "/build/" in sp or "/.git/" in sp:
+            continue
+        try:
+            m = re.search(r'android:versionName\s*=\s*"([^"]+)"',
+                          mf.read_text(encoding="utf-8", errors="replace"))
+        except Exception as _e:
+            print(f"[警告] 读 manifest 失败 {mf}: {_e!r}", file=sys.stderr)
+            continue
+        if m:
+            return m.group(1)
+    return None
+
+
+def _vc_from_name(vn):
+    """versionName -> 期望 versionCode: maj*1e7 + mi*1e5 + pa*1e3 + pre。
+
+    pre: beta/alpha/rc 取序号, 正式版取 999。这条公式 build.sh 里写死过一份,
+    两边一旦不同步, 手机上覆盖安装会失败或降级 —— 靠人眼比对是靠不住的。"""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$", vn or "")
+    if not m:
+        return None
+    maj, mi, pa, ch, num = m.groups()
+    pre = 999 if not ch else int(num)
+    if ch and not (1 <= pre <= 998):
+        return None
+    return int(maj) * 10_000_000 + int(mi) * 100_000 + int(pa) * 1_000 + pre
+
+
+def scan_versioncode(repo):
+    for mf in Path(repo).rglob("AndroidManifest.xml"):
+        sp = str(mf).replace("\\", "/")
+        if "/build/" in sp or "/.git/" in sp:
+            continue
+        try:
+            text = mf.read_text(encoding="utf-8", errors="replace")
+        except Exception as _e:
+            print(f"[警告] 读 manifest 失败 {mf}: {_e!r}", file=sys.stderr)
+            continue
+        mv = re.search(r'android:versionName\s*=\s*"([^"]+)"', text)
+        mc = re.search(r'android:versionCode\s*=\s*"(\d+)"', text)
+        if not (mv and mc):
+            continue
+        want = _vc_from_name(mv.group(1))
+        got = int(mc.group(1))
+        if want is None:
+            emit("VER_VERSIONCODE_FORMULA", "FAIL", mf, 0,
+                 f"versionName {mv.group(1)!r} 不符合 maj.min.pat[-beta.N] 形态, 无法推导 versionCode",
+                 "版本号统一成 1.2.0 或 1.2.0-beta.34 这种")
+        elif want != got:
+            emit("VER_VERSIONCODE_FORMULA", "FAIL", mf, 0,
+                 f"versionCode={got}, 按 {mv.group(1)} 应为 {want}",
+                 "从 AndroidManifest 的 versionName 重算 versionCode, 别手填")
+
+
+def scan_versions(repo, apk=None):
+    expected = _expected_version(repo)
     found = extract_versions(repo)
     if expected:
         for p, ln, v in found:
@@ -492,6 +666,16 @@ def _elf_arch(root):
 
 
 def run_dynamic(repo, pyroot=None, python_cmd=None, timeout=40):
+    # 没显式给 --pyroot 时, 自动找仓库里的内置运行时。
+    # 不找的话 --dynamic 会拿系统 python 去 import UnityPy —— 在 x86 CI 上必然
+    # DYN_IMPORT_FAIL, 把"跨架构跑不了"误报成"代码坏了"; 反过来若本机恰好装了
+    # UnityPy, 又会假绿。两种都是错, 必须先判架构。
+    if not pyroot:
+        for _c in (Path(repo) / "build_embed" / "pyroot",
+                   Path(repo).parent / "build_embed" / "pyroot"):
+            if _c.is_dir():
+                pyroot = str(_c)
+                break
     if pyroot:
         _pa = _elf_arch(pyroot)
         _cur = platform.machine().lower()
@@ -554,6 +738,49 @@ except Exception as e:
              "texture2ddecoder 未安装或导入失败；确认是否已用 libtexdec 替代", evidence=out[-300:])
 
 
+def scan_apk_signer(apk, expected_sha256):
+    """校验 APK 签名证书指纹, 防止误用 debug key 或换了 key 导致无法覆盖安装。"""
+    if not expected_sha256:
+        return
+    want = re.sub(r"[^0-9a-fA-F]", "", expected_sha256).lower()
+    if len(want) != 64:
+        emit("APK_SIGNER_BADARG", "FAIL", "apk", 0,
+             f"--expected-signer-sha256 不是 64 位十六进制: {expected_sha256!r}")
+        return
+    as_bin = None
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    if home:
+        for bt in sorted((Path(home) / "build-tools").glob("*"), reverse=True):
+            c = bt / "apksigner"
+            if c.exists():
+                as_bin = str(c)
+                break
+    if not as_bin and shutil.which("apksigner"):
+        as_bin = shutil.which("apksigner")
+    if not as_bin:
+        emit("APK_SIGNER_NO_TOOL", "SKIP", "apk", 0,
+             "找不到 apksigner, 无法校验签名证书指纹",
+             "设 ANDROID_HOME 指向 SDK, 或把 apksigner 加进 PATH")
+        return
+    try:
+        r = subprocess.run([as_bin, "verify", "--print-certs", str(apk)],
+                           capture_output=True, text=True, timeout=120)
+    except Exception as e:
+        emit("APK_SIGNER_RUN_FAIL", "FAIL", "apk", 0, f"apksigner 执行失败 {e!r}")
+        return
+    out = (r.stdout or "") + (r.stderr or "")
+    m = re.search(r"SHA-256 digest:\s*([0-9a-fA-F:]+)", out)
+    if not m:
+        emit("APK_SIGNER_UNREADABLE", "FAIL", "apk", 0,
+             "apksigner 输出里读不到 SHA-256 指纹", "手动跑 apksigner verify --print-certs 看输出", out[-300:])
+        return
+    got = re.sub(r"[^0-9a-fA-F]", "", m.group(1)).lower()
+    if got != want:
+        emit("APK_SIGNER_MISMATCH", "FAIL", "apk", 0,
+             f"签名证书 SHA-256 不匹配: 实际 {got}, 期望 {want}",
+             "用正式 keystore 重签; 换过 key 的包必须卸载旧版才能装")
+
+
 # ---------------- main ----------------
 
 def main():
@@ -562,6 +789,8 @@ def main():
     ap.add_argument("--apk")
     ap.add_argument("--expected-md5")
     ap.add_argument("--expected-size", type=int)
+    ap.add_argument("--expected-signer-sha256",
+                    help="APK 签名证书 SHA-256 指纹(带不带冒号都行), 不匹配判 FAIL")
     ap.add_argument("--selfcheck-py")
     ap.add_argument("--pyroot")
     ap.add_argument("--python-cmd")
@@ -571,6 +800,10 @@ def main():
     ap.add_argument("--json")
     ap.add_argument("--baseline", help="存量基线 json；只对基线之外的新问题判 FAIL")
     ap.add_argument("--update-baseline", action="store_true", help="把当前结果写成基线")
+    ap.add_argument("--force", action="store_true",
+                    help="配合 --update-baseline: 允许基线变大(新增 key 会逐条列出)")
+    ap.add_argument("--allow-skip", action="store_true",
+                    help="严格模式下允许 SKIP 不算失败(默认 SKIP 也算)")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()
@@ -602,12 +835,17 @@ def main():
         sc = cands[0] if cands else None
     scan_selfcheck(sc)
 
+    # 前端文案 vs 后端能力
+    scan_frontend(repo)
+
     # 版本一致性
     scan_versions(repo, args.apk)
+    scan_versioncode(repo)
 
     # APK
     if args.apk:
         scan_apk(args.apk, args.expected_md5, args.expected_size, repo)
+        scan_apk_signer(args.apk, args.expected_signer_sha256)
 
     # 动态 import
     if args.dynamic:
@@ -624,10 +862,32 @@ def main():
             f["message"][:80])
         if args.update_baseline:
             cur = Counter(bkey(f) for f in FINDINGS if f["severity"] in ("FAIL", "WARN"))
+            old = Counter()
+            if bp.exists():
+                try:
+                    old = Counter(json.loads(bp.read_text(encoding="utf-8")))
+                except Exception as _be:
+                    print(f"[基线] 旧基线读不动({_be}), 按空基线处理")
+            grew = [(k, cur[k] - old.get(k, 0)) for k in cur if cur[k] > old.get(k, 0)]
+            shrank = sum(old.values()) - sum(cur.values())
+            # 棘轮: 基线只能降或持平。允许无脑覆盖等于给"顺手洗白"开后门,
+            # 新增的问题会一夜之间变成"历史存量", 门禁就废了。
+            if grew and not args.force:
+                print(f"[基线] 拒绝写入: 有 {len(grew)} 类问题比旧基线更多"
+                      f"(总条数 {sum(old.values())} -> {sum(cur.values())})")
+                for k, dn in grew[:20]:
+                    print(f"        +{dn}  {k}")
+                print("        确认这些确实是历史包袱再加 --force; 否则先修掉。")
+                sys.exit(3)
             bp.parent.mkdir(parents=True, exist_ok=True)
             bp.write_text(json.dumps(dict(cur), ensure_ascii=False, indent=2, sort_keys=True),
                           encoding="utf-8")
-            print(f"[基线] 写入 {sum(cur.values())} 条 / {len(cur)} 类 -> {bp}")
+            print(f"[基线] 写入 {sum(cur.values())} 条 / {len(cur)} 类 -> {bp}"
+                  + (f" (较旧基线 {shrank:+d} 条)" if old else ""))
+            if grew:
+                print(f"[基线] --force 放行 {len(grew)} 类增长:")
+                for k, dn in grew[:20]:
+                    print(f"        +{dn}  {k}")
         elif bp.exists():
             base = Counter(json.loads(bp.read_text(encoding="utf-8")))
             seen = Counter()
@@ -654,24 +914,41 @@ def main():
             print(f"        fix: {f['fix']}")
 
     counts = Counter(f["severity"] for f in FINDINGS)
+    # "新增"必须按 severity 分开算。原来 --fail-on-warn 用 counts["WARN"] 是全量,
+    # 一开就把 51 条历史 WARN 全炸了, 基线机制形同废掉。
     new_fail = len([f for f in FINDINGS
                     if f["severity"] == "FAIL" and not f.get("baseline")])
+    new_warn = len([f for f in FINDINGS
+                    if f["severity"] == "WARN" and not f.get("baseline")])
+    new_skip = len([f for f in FINDINGS if f["severity"] == "SKIP"])
     print("\n===== SUMMARY =====")
-    print(f"FAIL={new_fail}(新增) 存量={base_n} WARN={counts['WARN']} "
+    print(f"FAIL={new_fail}(新增) 存量={base_n} WARN={counts['WARN']}(新增 {new_warn}) "
           f"FAIL总={counts['FAIL']} SKIP={counts['SKIP']} INFO={counts['INFO']}")
 
     if args.json:
         Path(args.json).write_text(json.dumps({
             "counts": dict(counts),
             "new_fail": new_fail,
+            "new_warn": new_warn,
+            "new_skip": new_skip,
             "baseline_hits": base_n,
             "findings": FINDINGS,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"JSON -> {args.json}")
 
-    bad = new_fail > 0 or (args.fail_on_warn and counts["WARN"] > 0)
-    if args.strict and bad:
-        sys.exit(1)
+    # 严格模式下 SKIP 也是问题: DYN_SKIP_ARCH 这类"动态检查没跑起来"曾经
+    # 让 --dynamic --strict 照样 exit 0 —— 检查压根没执行, 门禁却报通过。
+    skip_bad = new_skip > 0 and not args.allow_skip
+    bad = new_fail > 0 or (args.fail_on_warn and new_warn > 0) or skip_bad
+    if args.strict:
+        if new_fail > 0:
+            print(f"[严格] {new_fail} 条新增 FAIL")
+        if args.fail_on_warn and new_warn > 0:
+            print(f"[严格] {new_warn} 条新增 WARN(存量不计)")
+        if skip_bad:
+            print(f"[严格] {new_skip} 条 SKIP —— 没跑不等于通过, 加 --allow-skip 才放行")
+        if bad:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

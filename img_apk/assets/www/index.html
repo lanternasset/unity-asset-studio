@@ -1937,7 +1937,7 @@ async function apkScanList(){
   }catch(e){ box.innerHTML = '<div class="tip">后端离线，无法扫描</div>'; }
 }
 
-// 列表后缀: 让"整包直接选"这件事在列表里就看得见, 而不是逼人先解压
+// 列表后缀: 把"整包直接选"摆在列表里，用户不用自己走解包这一步
 function apkTag(it){
   if(it.dir) return '（'+it.count+' 个分包）';
   const n = (it.name||'').toLowerCase();
