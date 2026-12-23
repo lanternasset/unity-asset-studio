@@ -25,6 +25,8 @@ h1{font-size:16px;line-height:1.35}
 label{display:block;font-size:13px;color:var(--sub);margin:10px 0 6px}
 input[type=text]{width:100%;background:#101216;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px 12px;font-size:14px}
 input[type=text]:focus{outline:none;border-color:var(--acc2)}
+textarea{width:100%;background:#101216;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px 12px;font-size:14px;font-family:inherit;resize:vertical;min-height:46px;line-height:1.45}
+textarea:focus{outline:none;border-color:var(--acc2)}
 .outprev{margin-top:8px;background:#0d0f12;border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--acc);word-break:break-all}
 .rowhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .rowhead .t{font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
@@ -45,6 +47,17 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .bar{height:10px;background:#101216;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin-top:14px}
 .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc2),var(--acc));transition:width .3s}
 .status{margin-top:10px;font-size:13px;color:var(--sub);min-height:18px}
+/* Mod 探针结果 */
+.modh{font-size:13px;color:var(--sub);margin:2px 0 6px;line-height:1.55;word-break:break-all}
+.modh b{color:var(--txt)}
+.modf{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
+.modf>span{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;padding:4px 8px;border-radius:7px;background:#101216;border:1px solid var(--line);color:var(--txt);cursor:pointer;word-break:break-all;max-width:100%;transition:background .12s ease,color .12s ease}
+.modf>span.ok{background:var(--acc);border-color:var(--acc);color:#08130f}
+.modf>span em{font-style:normal;color:var(--sub);margin-left:6px;font-size:11px}
+.modf>span.ok em{color:#08130f;opacity:.75}
+.modbar{display:flex;gap:8px;align-items:center;margin:8px 0 10px;flex-wrap:wrap}
+.modbar input{flex:1;min-width:120px}
+.modbar button{width:auto;margin-top:0;padding:7px 12px;font-size:12px;font-weight:600;flex:none}
 .log{margin-top:12px;background:#0d0f12;border:1px solid var(--line);border-radius:10px;padding:10px;height:170px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c7cdd6}
 .log div{padding:2px 0}
 .err{color:var(--err);white-space:pre-wrap;margin-top:10px;font-size:12px}
@@ -76,8 +89,8 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .lib-row .ico{width:38px;height:38px;border-radius:9px;background:#0d0f12;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
 .lib-row .meta{flex:1;min-width:0}
 .lib-row .meta .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lib-row .meta .s{font-size:11px;color:var(--sub);margin-top:2px}
-.lib-row .act{flex:none}
+.lib-row .meta .s{font-size:11px;color:var(--sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-row .act{flex:none;white-space:nowrap}
 .lib-row .act button{margin-top:0;padding:8px 12px;font-size:12px;width:auto}
 .lib-row,.r-item{transition:transform .08s ease,border-color .12s ease,background .12s ease}
 .lib-row:active,.r-item:active{transform:scale(.985);background:#171b22;border-color:var(--acc2)}
@@ -186,7 +199,8 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   <div id="a-apps"></div>
   <div id="a-list"></div>
   <label>APK 路径（选中后自动填入，也可手填绝对路径）</label>
-  <input type="text" id="a-apk" placeholder="整包直选不用解压：/storage/emulated/0/Download/xxx.xapk">
+  <textarea id="a-apk" rows="2" placeholder="整包直选不用解压：/storage/emulated/0/Download/xxx.xapk"></textarea>
+  <div class="tip" style="margin-top:-4px">选了「主包 + N 个分包」时这里会有多行，每行一个包；<b>必须用多行框</b>，单行 input 会把换行吃掉，20 条路径粘成一条。</div>
   <div class="row">
     <button class="ghost" id="a-pick" onclick="apkPick()">选包（.apk / .xapk / .apks / .aab）</button>
   </div>
@@ -206,6 +220,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-generic" checked> 直读包内现成图片/音频/视频</label>
+  </div>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="a-web" checked> 网页资源 JS/JSON/HTML（套壳 H5 游戏改数值）</label>
   </div>
   <div class="row">
     <label class="chk"><input type="checkbox" id="a-text" checked> 文本 TextAsset</label>
@@ -239,6 +256,11 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
   </select>
 
   <button id="a-go" onclick="apkStart()">开始直解</button>
+
+  <button class="ghost" id="rp-go" onclick="modRepack()" style="margin-top:10px">改完了 → 回包重签</button>
+  <input type="text" id="rp-dir" oninput="rpDirTouched=true" placeholder="改好的目录（导出后自动填）">
+  <input type="text" id="rp-cont" placeholder="原 xapk / apks（可选：填了就直接压回同一个容器，不用解压再手工压）">
+  <div class="tip" id="rp-out">导出 web/ → 改 js 数值 → 填 web 目录回包。填了原 xapk 就压回 xapk（内部每个 apk 同一把 key 重签）；不填则：单 apk 出 apk，多分包出目录。装前先卸载原版。</div>
   <div class="status" id="a-status">待开始</div>
   <div class="bar"><i id="a-bar"></i></div>
   <div class="stats">
@@ -525,7 +547,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.34';
+var APP_VER = '1.2.0-beta.44';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -949,6 +971,7 @@ async function poll(){
     if(s.mode==='rpg'){ updRpg(s); }
     if(s.mode==='sprite'){ updSprite(s); }
     if(s.mode==='apk'){ updApk(s); }
+    if(s.web_dir) autofillRpDir(s.web_dir);
     if(!historyLoaded){ historyLoaded = true; loadHistory(); }
     if(s.running || s.paused){ timer = setTimeout(poll, 500); }
   }catch(e){
@@ -1883,14 +1906,108 @@ function apkPick(){
   else alert('当前壳版本不支持选 APK，请手动填路径');
 }
 
+// 探针结果缓存 + 过滤/复制。几百个字段名一坨堆在页面上没法用,
+// 手机上既搜不了也带不走, 所以给搜索框和点一下复制。
+let _modLast = null;
+
+function _modClip(t){
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(t); return true;
+    }
+  }catch(e){}
+  try{
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta);
+    return true;
+  }catch(e){ return false; }
+}
+
+function modFilter(){
+  const el = document.getElementById('a-modkw');
+  const kw = (el ? el.value : '').trim().toLowerCase();
+  const box = document.getElementById('a-modcats');
+  const cnt = document.getElementById('a-modcnt');
+  if(!box || !_modLast) return;
+  let h = '', shown = 0;
+  _modLast.cats.forEach(c=>{
+    const items = kw ? c.items.filter(x=>x.toLowerCase().indexOf(kw) >= 0) : c.items;
+    if(!items.length) return;
+    shown += items.length;
+    h += '<div class="modh"><b>' + esc(c.cat) + '</b>（' + items.length + '）</div>';
+    h += '<div class="modf">' + items.map(x=>
+      '<span onclick="modCopied(this)">' + esc(x) + '</span>').join('') + '</div>';
+  });
+  box.innerHTML = shown ? h
+    : '<div class="modh">没有匹配「' + esc(kw) + '」的字段</div>';
+  if(cnt) cnt.innerHTML = kw
+    ? ('匹配 <b>' + shown + '</b> / 共 ' + _modLast.hit)
+    : ('共 <b>' + _modLast.hit + '</b> 个候选字段，点字段名即可复制');
+}
+
+function modCopied(el){
+  // 带 data-p 的标签正文里还挂着文件大小, 复制只能取路径本身
+  const txt = (el.dataset && el.dataset.p) ? el.dataset.p : el.textContent;
+  const ok = _modClip(txt);
+  if(ok){
+    el.classList.add('ok');
+    setTimeout(function(){ el.classList.remove('ok'); }, 520);
+  }
+}
+
+function modCopyAll(){
+  if(!_modLast) return;
+  let t = '[' + _modLast.engine + '] 扫了 ' + _modLast.scanned + ' 个包: '
+        + (_modLast.pkgs || []).map(p=>p.pkg).join(' + ') + '\n';
+  _modLast.cats.forEach(c=>{
+    t += '#' + c.cat + ' (' + c.items.length + ')\n' + c.items.join(', ') + '\n';
+  });
+  const ok = _modClip(t);
+  alert(ok ? ('已复制 ' + _modLast.hit + ' 个字段') : '复制失败，长按选择手动复制');
+}
+
 // Mod 探针: 只读, 不建任务不改字节。扫 global-metadata.dat / Assembly-CSharp.dll
 // 里的字段名, 把像金币/生命/攻击这类数值的东西分好类列出来。
+/* 回包目录自动填：导出网页资源时后端把落盘目录写进状态，这里直接拿来用。
+   用户手改过就不覆盖——他自己指定了别的目录，不能每 2 秒抢回去。 */
+let rpDirTouched=false;
+function autofillRpDir(p){
+  const el=document.getElementById('rp-dir');
+  if(!el||!p) return;
+  if(rpDirTouched && el.value.trim()) return;
+  if(el.value.trim()!==p) el.value=p;
+  try{ localStorage.setItem('uas_rpdir', p); }catch(e){}
+}
+
+async function modRepack(){
+  const dir=(document.getElementById('rp-dir').value||'').trim();
+  const aps=(document.getElementById('a-apk').value||'').split('\n').map(s=>s.trim()).filter(Boolean);
+  if(!aps.length){ alert('先在上面选原包'); return; }
+  if(!dir){ alert('填改好的目录'); return; }
+  const btn=document.getElementById('rp-go');
+  btn.disabled=true;
+  try{
+    const r=await fetch(API+'/api/mod/repack',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({apk:aps[0],apks:aps,webdir:dir,
+        container:(document.getElementById('rp-cont').value||'').trim(),
+        name:(document.getElementById('a-name').value||'').trim()})});
+    const j=await r.json();
+    if(!j.ok){ alert(j.msg||'回包失败'); return; }
+    document.getElementById('rp-out').textContent='回包中 → '+(j.out||'')+'（进度看运行日志）';
+  }catch(e){ alert('回包出错: '+e); }
+  finally{ setTimeout(()=>{btn.disabled=false;},1500); }
+}
+
 async function modProbe(){
   const paths = document.getElementById('a-apk').value.split('\n')
                   .map(x=>x.trim()).filter(Boolean);
   if(!paths.length){ alert('先选包或填路径'); return; }
   if(!online){ alert('后端离线'); return; }
   const box = document.getElementById('a-modout');
+  const _ctp = paths.find(x=>/\.(xapk|apks)$/i.test(x));
+  if(_ctp){ const _rc=document.getElementById('rp-cont'); if(!_rc.value.trim()) _rc.value=_ctp; }
   box.innerHTML = '<div class="hint">扫描中… 大包要几秒</div>';
   try{
     const r = await fetch(API + '/api/mod/probe', {
@@ -1898,17 +2015,62 @@ async function modProbe(){
       body: JSON.stringify({apk: paths[0], apks: paths})
     });
     const j = await r.json();
-    if(!j.ok){ box.innerHTML = '<div class="hint">' + (j.msg||'没扫到') + '</div>'; return; }
-    let h = '<div class="hint">' + j.engine + ' · ' + j.pkg
-          + ' · 字符串 ' + j.total_strings + ' · 命中 ' + j.hit
-          + ' · ' + j.note + '</div>';
-    h += '<div class="hint">' + j.payloads.map(p=>p.label + ' ' +
-         (p.size/1048576).toFixed(1) + 'MB').join(' / ') + '</div>';
-    j.cats.forEach(c=>{
-      h += '<div class="hint"><b>' + c.cat + '</b>（' + c.items.length + '）</div>';
-      h += '<div class="hint" style="word-break:break-all">' + c.items.join('、') + '</div>';
-    });
+    if(!j.ok){
+      // 不能只回一句"没找到": 后端已经把实际扫到的引擎/库痕迹放在 clues 里,
+      // 丢掉它用户只会怀疑工具根本没打开这个包。自检 9.22 断言了 clues 必须
+      // 有 IL2CPP / dex, 这里就得真的渲染出来, 否则前后端口径是打架的。
+      let h2 = '<div class="hint">' + esc(j.msg || '没扫到') + '</div>';
+      if(j.pkg_list && j.pkg_list.length){
+        h2 += '<div class="hint">实际扫了 ' + j.pkg_list.length + ' 个包：'
+            + esc(j.pkg_list.join('、')) + '</div>';
+      }
+      if(j.clues && j.clues.length){
+        h2 += '<div class="hint"><b>扫到的引擎/库痕迹</b>（' + j.clues.length + '）</div>';
+        h2 += '<div class="hint" style="word-break:break-all">'
+            + j.clues.map(c=>esc(c)).join('<br>') + '</div>';
+      }
+      // 不是 Unity 也得说清楚它是什么、mod 从哪下手
+      if(j.stack){
+        h2 += '<div class="modh"><b>技术栈：' + esc(j.stack) + '</b></div>';
+      }
+      if(j.why && j.why.length){
+        h2 += '<div class="modh">' + j.why.map(w=>esc(w)).join('<br>') + '</div>';
+      }
+      if(j.targets && j.targets.length){
+        h2 += '<div class="modh"><b>可改文件</b>（点名字复制路径，按体积排）</div>';
+        h2 += '<div class="modf">' + j.targets.map(t=>
+          '<span data-p="' + esc(t.file) + '" onclick="modCopied(this)">'
+          + esc(t.file) + '<em>' + t.kb + 'KB</em></span>').join('') + '</div>';
+      }
+      if(j.hint){
+        h2 += '<div class="modh"><b>怎么改：</b>' + esc(j.hint) + '</div>';
+      }
+      box.innerHTML = h2;
+      return;
+    }
+    // 成功分支也必须把"扫了几个包"亮出来: 多分包是这一版的核心修复,
+    // 只在失败时报数, 用户点成功反而看不出到底扫了 base 一个还是全部。
+    _modLast = j;
+    let h = '<div class="modh"><b>' + esc(j.engine) + '</b> · 扫了 <b>' + j.scanned
+          + '</b> 个包 · 去重字段 <b>' + j.total_strings + '</b> · 命中 <b>' + j.hit
+          + '</b> · ' + esc(j.note) + '</div>';
+    if(j.pkgs && j.pkgs.length){
+      h += '<div class="modh">' + j.pkgs.map(p=>
+        esc(p.pkg) + '（' + esc(p.engine) + ' ' + p.strings + '）').join(' · ') + '</div>';
+    }
+    if(j.payloads && j.payloads.length){
+      h += '<div class="modh">' + j.payloads.map(p=>
+        esc(p.label) + ' ' + (p.size/1048576).toFixed(1) + 'MB').join(' / ') + '</div>';
+    }
+    if(j.clues && j.clues.length){
+      h += '<div class="modh"><b>引擎/库实证</b>：' + j.clues.map(c=>esc(c)).join(' · ') + '</div>';
+    }
+    h += '<div class="modbar"><input type="text" id="a-modkw"'
+       + ' placeholder="搜字段：gold / hp / 攻击" oninput="modFilter()">'
+       + '<button class="ghost" onclick="modCopyAll()">复制全部</button></div>';
+    h += '<div class="modh" id="a-modcnt"></div><div id="a-modcats"></div>';
     box.innerHTML = h;
+    modFilter();
   }catch(e){
     box.innerHTML = '<div class="hint">探针失败: ' + e + '</div>';
   }
@@ -1981,6 +2143,7 @@ async function apkStart(){
     audio: document.getElementById('a-audio').checked,
     decode: document.getElementById('a-decode').checked,
     generic: document.getElementById('a-generic').checked,
+    web: document.getElementById('a-web').checked,
     text: document.getElementById('a-text').checked,
     font: document.getElementById('a-font').checked,
     mono: document.getElementById('a-mono').checked,
@@ -2095,6 +2258,10 @@ function applyEmbeddedUI(){
   }catch(e){}
 }
 applyEmbeddedUI();
+try{
+  const _lastDir=localStorage.getItem('uas_rpdir');
+  if(_lastDir){ const _el=document.getElementById('rp-dir'); if(_el&&!_el.value) _el.value=_lastDir; }
+}catch(e){}
 probeApi().finally(()=>{ poll(); });
 setInterval(async ()=>{
   if(!online && Date.now() - _lastProbe > 8000){ _lastProbe = Date.now(); await probeApi(); }

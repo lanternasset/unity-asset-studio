@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.27-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.44-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![总览](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **下载 APK，安装，选包，出图。不需要电脑，不需要配置环境。**
 
-`UnityAssetStudio-1.2.0-beta.27.apk` —— 67.99 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
+`UnityAssetStudio-1.2.0-beta.44.apk` —— 68.03 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
@@ -25,7 +25,7 @@
 所以解释器跟着 app 一起发：
 
 ```
-┌─ APK · 67 MB · arm64-v8a ──────────────────────────────┐
+┌─ APK · 68 MB · arm64-v8a ──────────────────────────────┐
 │  WebView 界面              6 个 Tab · 中文 / English    │
 │  assets/runtime.zip  →  files/pyroot                   │
 │      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
@@ -47,7 +47,7 @@
 
 后来解码核重写成 C，vgmstream 接进线程池，同样的活降到 618 秒。可 Termux 还在后台——每十秒被冻结机制 `SIGSTOP` 一次，依赖一更新就换着花样 `ModuleNotFoundError`。
 
-那就把依赖搬进 APK。CPython、Pillow、UnityPy、ffmpeg、vgmstream 和那个 C 解码核，现在就是 67 MB 的 app 本体。按官方文档那样把解释器 `Py_Initialize` 嵌进 App 进程，实机崩了三次才确认这条路是死的；改成从只读安装目录里 `exec` 解释器二进制，第一次就通了。
+那就把依赖搬进 APK。CPython、Pillow、UnityPy、ffmpeg、vgmstream 和那个 C 解码核，现在就是 68 MB 的 app 本体。按官方文档那样把解释器 `Py_Initialize` 嵌进 App 进程，实机崩了三次才确认这条路是死的；改成从只读安装目录里 `exec` 解释器二进制，第一次就通了。
 
 同一个游戏：30 分钟 → 618 秒 → 跳过路径 93 秒 → 全量写盘 444 秒（814 MB）。它不再是一个脚本了。
 
@@ -128,6 +128,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 | **材质 / 着色器 / 动画** | `Material`、`AnimationClip` → TypeTree JSON（单数组超过 300 项收成 `{_len, _head}`，5000 条曲线不会写成 40 MB）；`Shader` → 文本就存 `.shader`，DXBC 存 `.dxbc`，其余 `.bin` |
 | **文本与字体** | `TextAsset` 落 `文本/`（按内容定扩展名：json / xml / csv / txt / png / bytes），`Font` 落 `字体/`，直接是能装的 `.ttf` / `.otf` |
 | **安装包容器** | 选 `.xapk` / `.apks` / `.aab` 会自动拆出内部 `base.apk`、`split_*.apk`、`.obb` 一起扫，OBB 里的素材也算 |
+| **H5 / Capacitor 套壳包** | WebView 套壳游戏（Capacitor / Cordova / 纯 H5）导出 `js/json/html/css`，生成 `_数值候选.txt` 候选清单（货币/价格类置顶，同名文件按目录分开）。改完把数值写回原包，纯 Python 走 v2 方案重签：xapk 进 xapk 出，每个 split 同一把 key 签名，`.so` / `resources.arsc` 对齐；原包不动 |
 | **纹理解码** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch，原生 C 实现，比纯 Python 快 90~150 倍 |
 | **容器格式** | PKM / PVR / KTX2（Basis UASTC） |
 | **音频** | AudioClip 原样提取；FSB5 容器经 vgmstream 解成 WAV |
@@ -139,7 +140,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 | **序列帧转视频** | FFmpeg 合成，可挂音频轨 |
 | **素材库** | 手势缩放灯箱、音频播放器、类型筛选、文件名搜索 |
 | **断点续跑** | 中断后按文件名跳过已有产物、不解码，重跑只要几秒 |
-| **运行时自检** | **54 项完整功能测试**，分 L0~L5 六层：L0 运行时底座（解释器、Pillow 读写、UnityPy、原生纹理解码真解 BC1 块逐像素比对、三个大库 dlopen、ffmpeg 实跑实编、vgmstream CLI 正反测 + 内嵌 CRI ADX 真解成 WAV、输出目录可写、启动耗时）；L1 容器与引擎（假 APK 直解分类、Cocos/Ren’Py/Unreal/RPG Maker/Godot 识别含反例）；L2 资源导出（组件/材质/着色器、GLB 结构、导出回执、空间预检、素材库 MIME、贴图关联、产物体检判坏、贴图限流防 OOM、日志折叠、全源码格式化占位符静态核对）；L3 流数据（`.resS` 补注册、合并顶点表对齐——合并导出已从界面移除，这一项只做回归保护、保证 `_scene_glb()` 没坏、贴图全链 mock→PNG→GLB）；L4 前端与壳（i18n 覆盖：每个 `mvT()` 必须有英文；素材库分类规则；路径穿越防护）；L5 并发与清理（存图线程池不误报失败、HTTP 7 条路由、4 线程并发 API、断点续跑）。每项独立临时目录、结束清理；SKIP 必带原因单独计数。面板带实时进度（`k/N` + 已用/剩余），结果落 `Download/UnityAssetStudio-selfcheck.txt` / `.json`，含版本、构建标识、设备型号、Android 版本、每项期望/实际/耗时。真机（arm64）实测 **PASS=51 / SKIP=3 / FAIL=0，4.2 s**，SKIP 的三项是 x86-only 的原生路径（txdec / dlopen / vgmstream），在真机上本来走不到；x86 虚拟机基准 **PASS=45 / SKIP=6，约 8~13 s**（`/tmp/x86lib` 没备好时那 6 项一律 SKIP）。项数沿革：beta.19 起 44 项，beta.20 起 51 项，beta.23 起 54 项。beta.23 新增的四项都冲着「错了要能被抓住」：贴图扩展直解（`texture2ddecoder.decode_bc1` 真解一个 4×4 块并逐像素校验）、外置流数据夹具（手搓一个合法 UnityFS v6 包，从 `.resS` 取字节）、贴图硬门槛正反例、archspec 缺失时的兜底注入|
+| **运行时自检** | **61 项完整功能测试**，分 L0~L5 六层：L0 运行时底座（解释器、Pillow 读写、UnityPy、原生纹理解码真解 BC1 块逐像素比对、三个大库 dlopen、ffmpeg 实跑实编、vgmstream CLI 正反测 + 内嵌 CRI ADX 真解成 WAV、输出目录可写、启动耗时）；L1 容器与引擎（假 APK 直解分类、Cocos/Ren’Py/Unreal/RPG Maker/Godot 识别含反例）；L2 资源导出（组件/材质/着色器、GLB 结构、导出回执、空间预检、素材库 MIME、贴图关联、产物体检判坏、贴图限流防 OOM、日志折叠、全源码格式化占位符静态核对）；L3 流数据（`.resS` 补注册、合并顶点表对齐——合并导出已从界面移除，这一项只做回归保护、保证 `_scene_glb()` 没坏、贴图全链 mock→PNG→GLB）；L4 前端与壳（i18n 覆盖：每个 `mvT()` 必须有英文；素材库分类规则；路径穿越防护）；L5 并发与清理（存图线程池不误报失败、HTTP 7 条路由、4 线程并发 API、断点续跑）。每项独立临时目录、结束清理；SKIP 必带原因单独计数。面板带实时进度（`k/N` + 已用/剩余），结果落 `Download/UnityAssetStudio-selfcheck.txt` / `.json`，含版本、构建标识、设备型号、Android 版本、每项期望/实际/耗时。真机（arm64）实测 **PASS=55 / SKIP=0 / FAIL=0，5.4 s**（beta.36 实跑，iQOO Neo11）；x86 虚拟机基准 **PASS=52 / SKIP=6，约 7~11 s** —— 那 6 项是 x86-only 的原生路径（texdec / dlopen / vgmstream），`/tmp/x86lib` 没备好时一律 SKIP，真机上全部 PASS。项数沿革：beta.19 起 44 项，beta.20 起 51 项，beta.23 起 54 项，beta.35 起 58 项（扫描白名单 / 多分包探针），beta.44 起 61 项（容器回包 / 数值定位 / 网页资源导出）。beta.23 新增的四项都冲着「错了要能被抓住」：贴图扩展直解（`texture2ddecoder.decode_bc1` 真解一个 4×4 块并逐像素校验）、外置流数据夹具（手搓一个合法 UnityFS v6 包，从 `.resS` 取字节）、贴图硬门槛正反例、archspec 缺失时的兜底注入|
 
 ## 截图
 
@@ -185,7 +186,7 @@ App 里撤遮罩的条件也从「睡够」改成了「端口真的通」：壳�
 3. 看日志区：只有你本来就在底部时才自动跟随，往上翻不会被拽回去；**复制日志** 一键拿全文。
 4. 结果去 **素材库** 看，或者直接在文件管理器里找。
 
-出问题先点右下角 **自检**，54 项结果（真机 PASS 51 / SKIP 3）会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
+出问题先点右下角 **自检**，61 项结果（54 项时真机 PASS 51 / SKIP 3）会自动存到 `Download/UnityAssetStudio-selfcheck.txt`，比什么都说明问题，也正好是开 issue 该贴的东西。
 
 ## Termux 模式（可选）
 
@@ -209,7 +210,7 @@ APK 会先探 18080–18085 找内置后端，再探 8080–8085 找 Termux，�
 | 通道 | 长什么样 | versionCode | 在哪 |
 |---|---|---|---|
 | **稳定版** | `1.1.0` | `10100999` | 标着 *Latest* 的那个 release |
-| **测试版** | `1.2.0-beta.27` | `10200027` | 标着 *Pre-release* 的 release |
+| **测试版** | `1.2.0-beta.44` | `10200044` | 标着 *Pre-release* 的 release |
 | Alpha | 只内部用 | — | 草稿，不发布 |
 
 `versionCode` 由 `build.sh` 从 `versionName` 推出来，不给任何人手改计数器的机会：

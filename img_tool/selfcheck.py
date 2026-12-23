@@ -121,6 +121,7 @@ PLAN = [
     ("依赖闭包", 0.30), ("解码负例", 0.06), ("静默点基线", 0.02),
     ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
     ("兜底注入", 0.12), ("XAPK 容器展开", 0.15), ("Mod 探针", 0.30),
+    ("扫描白名单", 0.08), ("多分包探针", 0.12), ("容器回包", 0.40), ("数值定位", 0.12), ("网页资源导出", 0.15),
 ]
 
 _T_START = time.time()
@@ -140,7 +141,7 @@ EXTRA = {}      # name -> {exp, act, etype, stack}：失败时留证据，别只
 NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
     "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
     "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
-    "XAPK 容器展开", "Mod 探针",
+    "XAPK 容器展开", "Mod 探针", "扫描白名单", "多分包探针", "容器回包", "数值定位", "网页资源导出",
 }
 
 
@@ -173,7 +174,7 @@ def say(state, name, detail="", exp=None, act=None, etype=None, stack=None):
 
 
 # 版本号必须出现在第一行: 用户装了旧包却以为在测新版, 是反复发生的误会。
-# 项数也能自证 —— 55 项/6 条门槛就是 beta.31 之后, 54 项/5 条是之前。
+# 项数也能自证 —— 58 项是 beta.35 起(加扫描白名单/多分包探针), 56 项是 beta.33~34, 55 项 beta.31。
 if IS_FULL:
     _ver0 = "?"
     try:
@@ -1587,7 +1588,9 @@ if _BACKEND:
             assert _sil <= SILENT_BASELINE, \
                 "静默 except 从 %d 涨到 %d —— 新吞掉的异常至少要记一行日志" % (SILENT_BASELINE, _sil)
             say("PASS", "静默点基线",
-                "静默 except %d 个(上限 %d) · 新增必须显式改基线" % (_sil, SILENT_BASELINE))
+                "静默 except %d 个(上限 %d) · 本项只数 unity_img_tool.py 主文件, "
+                "全仓口径以 code_guard.py 的 PY_SILENT_EXCEPT 为准 · "
+                "新增必须显式改基线" % (_sil, SILENT_BASELINE))
         except AssertionError as e:
             say("FAIL", "静默点基线", str(e)[:300])
         except Exception as e:
@@ -1973,8 +1976,10 @@ if _BACKEND:
         with zipfile.ZipFile(_plain, "w") as _zf2:
             _zf2.writestr("classes.dex", b"dex\n035\x00")
         _r3 = U._mod_probe([_plain])
-        assert not _r3.get("ok") and "没找到" in _r3.get("msg", ""), \
-            "非 Unity 包居然报成功: %r" % (_r3,)
+        assert not _r3.get("ok"), "非 Unity 包居然报成功: %r" % (_r3,)
+        # 只回"不是 Unity"没用, 必须给出它到底是什么
+        assert "Android" in _r3.get("stack", ""), \
+            "非 Unity 包没给技术栈判定: %r" % (_r3.get("stack"),)
         say("PASS", "Mod 探针",
             "IL2CPP metadata 扫字段 · 货币/生命/等级分组命中 · "
             "levelLoader/pointLight 噪音被滤 · 目录形态同认 · "
@@ -1985,6 +1990,250 @@ if _BACKEND:
         import traceback as _tb20
         say("FAIL", "Mod 探针", repr(e)[:200], etype=type(e).__name__,
             stack=_tb20.format_exc())
+
+    # ---- 9.21 扫描白名单: 列表只许出现 4 种扩展名 ----------------------
+    # 反例组: 合成 apk/xapk/apks/aab/zip/txt/dat/空目录, 列表只能出前四个。
+    # .zip 不进列表, 但手动选中必须仍然放行 —— 两条都要断, 少一条就会
+    # 在"列表太干净"和"改名 zip 解不出来"之间来回翻车。
+    try:
+        import zipfile as _zf21
+        _sc = os.path.join(_TMP, "scanmix")
+        os.makedirs(_sc, exist_ok=True)
+        for _n in ("a.apk", "b.xapk", "c.apks", "d.aab",
+                   "e.zip", "f.txt", "log-2026-12-19.txt", "save.dat"):
+            with open(os.path.join(_sc, _n), "wb") as _fh:
+                _fh.write(b"PK\x03\x04" + b"0" * 16)
+        os.makedirs(os.path.join(_sc, "unpacked-dir"), exist_ok=True)
+        _got = U._apk_find([_sc])
+        _flat = sorted(os.path.basename(x["path"]) for x in _got if not x.get("dir"))
+        assert _flat == ["a.apk", "b.xapk", "c.apks", "d.aab"], \
+            "扫描列表混进了不该出现的条目: %r" % (_flat,)
+        assert not [x for x in _got
+                    if os.path.basename(x["path"]).lower().endswith(".zip")], \
+            ".zip 出现在扫描列表里"
+        assert not [x for x in _got if x.get("dir")], \
+            "没有分包的空目录被折叠成目录条目"
+        # 手动选中 .zip: 扫描不收, 入口必须放
+        assert U._apk_entry_ok(os.path.join(_sc, "e.zip"))[0], \
+            "改名 .zip 的容器在入口被拒了"
+        say("PASS", "扫描白名单",
+            "合成 apk/xapk/apks/aab/zip/txt/dat/空目录 · 列表只出前 4 个 · "
+            ".zip 不进列表但入口仍放行")
+    except AssertionError as e:
+        say("FAIL", "扫描白名单", str(e))
+    except Exception as e:
+        import traceback as _tb21
+        say("FAIL", "扫描白名单", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb21.format_exc())
+
+    # ---- 9.22 多分包探针: base + split 都要扫, 非 Unity 要给实证 --------
+    try:
+        import zipfile as _zf22
+        _mb = os.path.join(_TMP, "modsplit")
+        os.makedirs(_mb, exist_ok=True)
+        _mbase = os.path.join(_mb, "base.apk")
+        with _zf22.ZipFile(_mbase, "w") as _z:
+            _z.writestr("classes.dex", b"dex\n035\x00")
+            _z.writestr("lib/arm64-v8a/libil2cpp.so", b"\x7fELF" + b"\x00" * 64)
+        # 字段名只写在 split 里: 只扫 base 会一条都捞不到, 正是要拦的退化
+        _msplit = os.path.join(_mb, "split_config.arm64_v8a.apk")
+        with _zf22.ZipFile(_msplit, "w") as _z:
+            _z.writestr("assets/bin/Data/Managed/Metadata/global-metadata.dat",
+                        b"\x00playerGold\x00maxHealth\x00enemyLevel\x00")
+        _r = U._mod_probe([_mbase, _msplit])
+        assert _r.get("ok"), "主包+split 一起扫失败: %r" % (_r.get("msg"),)
+        assert _r.get("scanned") == 2, "只扫了 %d 个包, 期望 2" % _r.get("scanned")
+        assert _r.get("engine") == "IL2CPP", "引擎判定 %r" % (_r.get("engine"),)
+        _mc = {c["cat"]: c["items"] for c in _r.get("cats", [])}
+        assert "货币" in _mc and any("gold" in x.lower() for x in _mc["货币"]), \
+            "split 里的字段没扫到(说明只看了 base): %r" % (_mc,)
+        assert any(p.get("strings") for p in _r.get("pkgs", [])), "逐包统计是空的"
+        # (a) 真的孤立 base.apk(目录里没有 split): 不许报成功, 必须给出实际线索
+        _solo = os.path.join(_mb, "solo")
+        os.makedirs(_solo, exist_ok=True)
+        _solobase = os.path.join(_solo, "base.apk")
+        shutil.copy(_mbase, _solobase)
+        _rb = U._mod_probe([_solobase])
+        assert not _rb.get("ok"), "孤立 base 也报成功了"
+        assert any("IL2CPP" in c for c in _rb.get("clues", [])), \
+            "非 Unity 线索里没有 IL2CPP 运行库: %r" % (_rb.get("clues"),)
+        # (b) base.apk 同目录躺着 split: 必须自动补入 —— 前端老版本单行 input
+        # 会把 20 条粘成一条, 或者用户手填 base.apk, 只靠前端根本传不全。
+        _rs = U._mod_probe([_mbase])
+        assert _rs.get("ok"), "base 同目录有 split 却没补入: %r" % (_rs.get("msg"),)
+        assert _rs.get("scanned", 0) >= 2, \
+            "只扫了 %d 个包, split 没被补进来" % _rs.get("scanned", 0)
+        # 同目录的无关 apk 不能被顺带收进来
+        _stray = os.path.join(_mb, "unrelated_other.apk")
+        with _zf22.ZipFile(_stray, "w") as _z:
+            _z.writestr("classes.dex", b"dex\n035\x00")
+        _rs2 = U._mod_probe([_mbase])
+        assert _rs2.get("ok") and _rs2.get("scanned") == 2, \
+            "同目录无关 apk 被误收: scanned=%r" % (_rs2.get("scanned"),)
+        # 真·非 Unity: 老实说没有, 线索里能看到 dex
+        _mplain = os.path.join(_mb, "plain2.apk")
+        with _zf22.ZipFile(_mplain, "w") as _z:
+            _z.writestr("classes.dex", b"dex\n035\x00")
+        _rp = U._mod_probe([_mplain])
+        assert not _rp.get("ok"), "非 Unity 包报成功: %r" % (_rp,)
+        assert "Android" in _rp.get("stack", ""), \
+            "没给技术栈判定: %r" % (_rp.get("stack"),)
+        assert _rp.get("targets") == [], "纯 dex 包不该有网页资源目标: %r" % (_rp.get("targets"),)
+        assert any("dex" in c.lower() for c in _rp.get("clues", [])), \
+            "线索里没有 dex: %r" % (_rp.get("clues"),)
+        # 指纹层要能单独工作: 只回一句"没找到 metadata", 用户没法判断是自己
+        # 拿错了包还是 metadata 被剥了。必须给出 dex/运行库这类实证。
+        _fpfn = getattr(U, "_mod_fingerprint", None)
+        assert callable(_fpfn), "缺 _mod_fingerprint 实现"
+        _fp = _fpfn(_mplain)
+        assert isinstance(_fp, list) and _fp, "指纹为空: %r" % (_fp,)
+        assert any("dex" in str(x).lower() for x in _fp), "指纹里没有 dex 实证: %r" % (_fp,)
+        # 容器形态: 合成 .xapk, 探针要走和导出同一套拆包
+        _mx = os.path.join(_mb, "bundle.xapk")
+        with _zf22.ZipFile(_mx, "w") as _z:
+            _z.write(_mbase, "base.apk")
+            _z.write(_msplit, "split_config.arm64_v8a.apk")
+        _rx = U._mod_probe([_mx])
+        assert _rx.get("ok"), ".xapk 没被展开: %r" % (_rx.get("msg"),)
+        assert _rx.get("scanned", 0) >= 2, \
+            ".xapk 只扫了 %d 个包, 没展开 split" % _rx.get("scanned", 0)
+        assert any("gold" in x.lower()
+                   for c in _rx.get("cats", []) for x in c["items"]), \
+            ".xapk 里的 split 字段没扫到"
+        while U._BUNDLE_STAGES:
+            shutil.rmtree(U._BUNDLE_STAGES.pop(), ignore_errors=True)
+        say("PASS", "多分包探针",
+            "主包+split 两个都扫 · 字段只在 split 里也能命中 · "
+            "孤立 base 老实报并给 IL2CPP 线索 · base 同目录 split 自动补入且不误收无关包 · "
+            "非 Unity 报 dex · .xapk 展开后扫全部分包 · 临时目录已清")
+    except AssertionError as e:
+        say("FAIL", "多分包探针", str(e))
+    except Exception as e:
+        import traceback as _tb22
+        say("FAIL", "多分包探针", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb22.format_exc())
+
+    # ---- 9.23 容器回包: xapk 进 → 改完还是 xapk --------------------------
+    # 这功能之前一条断言都没有, 结果 rel 少带 assets/ 前缀让替换全部落空的坑
+    # 一直活到真机上。回包是"改完能不能装回去"的最后一公里, 必须钉住。
+    try:
+        import zipfile as _zf23
+        _pb = os.path.join(_TMP, "repack")
+        _wdir = os.path.join(_pb, "web")
+        os.makedirs(os.path.join(_wdir, "assets", "public"), exist_ok=True)
+        with open(os.path.join(_wdir, "assets", "public", "game.js"), "w",
+                  encoding="utf-8") as _f:
+            _f.write("var gold=999999;")
+        with open(os.path.join(_wdir, "_数值候选.txt"), "w", encoding="utf-8") as _f:
+            _f.write("gold = 100")
+        _ab = os.path.join(_pb, "srcbase.apk")
+        with _zf23.ZipFile(_ab, "w") as _z:
+            _z.writestr("AndroidManifest.xml", b"<manifest/>")
+            _z.writestr("assets/public/game.js", b"var gold=100;")
+            _z.writestr("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")
+            _z.writestr("META-INF/CERT.SF", b"Signature-Version: 1.0\n")
+        _as = os.path.join(_pb, "srcsplit.apk")
+        with _zf23.ZipFile(_as, "w") as _z:
+            _z.writestr("AndroidManifest.xml", b"<manifest split='x'/>")
+            _z.writestr("lib/arm64-v8a/libx.so", b"\x7fELF" + b"\x00" * 300)
+        _xp = os.path.join(_pb, "in.xapk")
+        with _zf23.ZipFile(_xp, "w") as _z:
+            _z.write(_ab, "com.a.b.apk")
+            _z.write(_as, "config.arm64_v8a.apk")
+            _z.writestr("manifest.json", b'{"package_name":"com.a.b"}')
+            _z.writestr("icon.png", b"\x89PNG\r\n\x1a\n")
+        _op = os.path.join(_pb, "out.xapk")
+        _rr = U._mod_repack([_xp], _wdir, _op)
+        assert _rr.get("ok"), "回包失败: %r" % (_rr.get("msg"),)
+        assert _rr.get("container"), "没走容器回包分支: %r" % (_rr,)
+        assert _rr.get("apps") == 2, "只重签了 %d 个包, 期望 2" % _rr.get("apps", 0)
+        with _zf23.ZipFile(_xp) as _a, _zf23.ZipFile(_op) as _b:
+            assert [i.filename for i in _a.infolist()] == \
+                   [i.filename for i in _b.infolist()], "条目名/顺序变了, 安装器会拒"
+            assert _a.read("manifest.json") == _b.read("manifest.json"), "manifest.json 被改了"
+            assert _a.read("icon.png") == _b.read("icon.png"), "icon.png 被改了"
+            _bd = _b.read("com.a.b.apk")
+            assert b"gold=999999" in _bd, "改过的 js 没写进 base"
+            assert b"META-INF/CERT.SF" not in _bd, "旧 v1 签名没清, 系统会判签名无效"
+            assert b"APK Sig Block 42" in _bd, "base 没有 v2 签名块"
+            assert b"APK Sig Block 42" in _b.read("config.arm64_v8a.apk"), "split 没重签"
+            assert b"_\xe6\x95\xb0\xe5\x80\xbc" not in _bd, "辅助报告被塞进包了"
+        _op1 = os.path.join(_pb, "out.apk")
+        _r1 = U._mod_repack([_ab], _wdir, _op1)
+        assert _r1.get("ok") and not _r1.get("container") and os.path.isfile(_op1), \
+            "单包没走 apk 分支: %r" % (_r1,)
+        say("PASS", "容器回包",
+            "xapk 进改完还是 xapk · 条目名与顺序不动 · manifest.json/icon.png 原样 · "
+            "改过的 js 进 base · 旧 v1 签名清零 · 两个 apk 都有 v2 块 · 辅助报告不入包 · "
+            "单包仍出 apk")
+    except AssertionError as e:
+        say("FAIL", "容器回包", str(e))
+    except Exception as e:
+        import traceback as _tb23
+        say("FAIL", "容器回包", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb23.format_exc())
+
+    # ---- 9.24 数值定位: 同名文件别撞名, 货币类排最前 --------------------
+    # 真机日志里出现过 "core.js 22条、core.js 22条" —— 两个不同目录的同名文件
+    # 被截成一样的名字, 用户根本不知道该改哪个。
+    try:
+        _nb = os.path.join(_TMP, "numscan")
+        _pd = os.path.join(_nb, "assets", "public", "js")
+        os.makedirs(_pd, exist_ok=True)
+        with open(os.path.join(_nb, "assets", "public", "core.js"), "w",
+                  encoding="utf-8") as _f:
+            _f.write("".join("var gold%d=%d;\n" % (i, i) for i in range(22)))
+        with open(os.path.join(_pd, "core.js"), "w", encoding="utf-8") as _f:
+            _f.write("".join("var hpCell%d=%d;\n" % (i, i) for i in range(22)))
+        _l0 = len(U.STATE.get("logs") or [])
+        _nn = U._web_num_scan(_nb)
+        _line = " ".join((U.STATE.get("logs") or [])[_l0:])
+        assert _nn >= 44, "只扫到 %d 条候选" % _nn
+        assert "assets/public/core.js" in _line and "assets/public/js/core.js" in _line, \
+            "两个同名文件没区分开: %r" % _line[:200]
+        with open(os.path.join(_nb, "_数值候选.txt"), encoding="utf-8") as _f:
+            _rows = [x for x in _f.read().splitlines() if x and not x.startswith("#")]
+        assert _rows, "清单是空的"
+        assert "gold" in _rows[0].lower(), "货币类没排最前, 第一条是 %r" % _rows[0][:60]
+        say("PASS", "数值定位",
+            "同名 core.js 按目录分开显示不撞名 · 货币/价格类排清单最前 · 行号可直接跳")
+    except AssertionError as e:
+        say("FAIL", "数值定位", str(e))
+    except Exception as e:
+        import traceback as _tb24
+        say("FAIL", "数值定位", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb24.format_exc())
+
+    # ---- 9.25 网页资源导出: 落盘前缀与回包目录 --------------------------
+    # 这里曾经把 assets/ 前缀剥掉, 回包一个文件都替换不到还不报错。落盘路径
+    # 就是回包的匹配键, 必须钉死; web_dir 是回包目录自动填的唯一数据源。
+    try:
+        import zipfile as _zf25
+        _wb = os.path.join(_TMP, "webshell")
+        _wo = os.path.join(_wb, "out")
+        os.makedirs(_wo, exist_ok=True)
+        _wp = os.path.join(_wb, "cap.apk")
+        with _zf25.ZipFile(_wp, "w") as _z:
+            _z.writestr("assets/capacitor.config.json", b'{"webDir":"dist"}')
+            _z.writestr("assets/public/index.html", b"<html></html>")
+            _z.writestr("assets/public/assets/main.js", b"var gold=100;var price=5;")
+        _wn = U._web_shell_worker([_wp], _wo)
+        assert _wn == 2, "导出 %d 个文件, 期望 2(非 assets/public 的不算)" % _wn
+        _f1 = os.path.join(_wo, "web", "assets", "public", "assets", "main.js")
+        assert os.path.isfile(_f1), "落盘没保留 assets/ 前缀, 回包必然对不上: %r" % (
+            os.listdir(os.path.join(_wo, "web")),)
+        assert os.path.isfile(os.path.join(_wo, "web", "_数值候选.txt")), "没生成数值候选"
+        assert U.STATE.get("web_dir") == os.path.join(_wo, "web"), \
+            "web_dir 没回写状态, 前端没法自动填回包目录: %r" % (U.STATE.get("web_dir"),)
+        say("PASS", "网页资源导出",
+            "按 assets/ 完整前缀落盘(回包能对上) · 数值候选随导出生成 · "
+            "web_dir 回写状态供回包目录自动填")
+    except AssertionError as e:
+        say("FAIL", "网页资源导出", str(e))
+    except Exception as e:
+        import traceback as _tb25
+        say("FAIL", "网页资源导出", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb25.format_exc())
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

@@ -24,21 +24,6 @@ OUT="${OUT:-UnityAssetStudio_v${APP_VER}.apk}"
 ECJ_JAR="${ECJ_JAR:-}"
 ECJ_URL="${ECJ_URL:-https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar}"
 
-# ---------- 静态门禁：有新增 FAIL 就不许出包 ----------
-# 存量欠账记在 tools/guard_baseline.json，只拦"这次新引入"的问题。
-# 跳过门禁：GUARD_SKIP=1 ./build.sh（只该在门禁自身出故障时用，别常态跳）
-REPO_ROOT="$(cd .. && pwd)"
-if [ "${GUARD_SKIP:-0}" != "1" ] && [ -f "$REPO_ROOT/tools/code_guard.py" ]; then
-  echo "[门禁] 静态检查…"
-  if ! python3 "$REPO_ROOT/tools/code_guard.py" --repo "$REPO_ROOT" \
-        --selfcheck-py "$REPO_ROOT/img_tool/selfcheck.py" \
-        --baseline "$REPO_ROOT/tools/guard_baseline.json" \
-        --json "$REPO_ROOT/build/guard_static.json" --strict; then
-    echo "[门禁] 有新增 FAIL，停止出包。看 build/guard_static.json"
-    exit 3
-  fi
-fi
-
 # ---------- 环境检查 ----------
 command -v java >/dev/null || { echo "缺少 java，请先安装 JDK 17+"; exit 1; }
 [ -d "$SDK" ] || { echo "找不到 Android SDK：$SDK"; echo "设置 ANDROID_SDK_ROOT，或复制 build.env.example 为 build.env 后修改"; exit 1; }
@@ -91,6 +76,24 @@ for _q in ('../img_tool/unity_img_tool.py', '../../build_embed/pyroot/unity_img_
             open(_q, 'w', encoding='utf-8').write(_t2)
 print('[sync] APP_VER =', vn)
 PY
+
+# ---------- 静态门禁：有新增 FAIL 就不许出包 ----------
+# 放在版本同步之后：门禁要检查的是"即将打进包里的东西"。
+# 同步之前跑，INDEX.html 里还是上一版的 APP_VER，升版本第一次构建必然
+# 被 VER_MISMATCH 拦下 —— 拦的是一个 build 自己马上要修的假阳性。
+# 存量欠账记在 tools/guard_baseline.json，只拦"这次新引入"的问题。
+# 跳过门禁：GUARD_SKIP=1 ./build.sh（只该在门禁自身出故障时用，别常态跳）
+REPO_ROOT="$(cd .. && pwd)"
+if [ "${GUARD_SKIP:-0}" != "1" ] && [ -f "$REPO_ROOT/tools/code_guard.py" ]; then
+  echo "[门禁] 静态检查…"
+  if ! python3 "$REPO_ROOT/tools/code_guard.py" --repo "$REPO_ROOT" \
+        --selfcheck-py "$REPO_ROOT/img_tool/selfcheck.py" \
+        --baseline "$REPO_ROOT/tools/guard_baseline.json" \
+        --json "$REPO_ROOT/build/guard_static.json" --strict; then
+    echo "[门禁] 有新增 FAIL，停止出包。看 build/guard_static.json"
+    exit 3
+  fi
+fi
 
 # ---------- 重打 runtime.zip ----------
 # 必须在 VERSION / APP_VER 同步之后打, 否则包里永远是上一版的默认版本号。

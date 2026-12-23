@@ -4,6 +4,34 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.44] - 2026-12-23
+
+主线：**WebView 套壳游戏（Capacitor / Cordova / 纯 H5）的网页资源提取 → 改数值 → 写回原包 → v2 重签**，
+全程手机端完成，不依赖 java / apksigner / PC。
+
+### Added
+- **网页资源导出**：`js/json/html/css` 按 `assets/` 完整前缀落盘（回包按原路径写回）；
+  生成 `_数值候选.txt` 候选清单——货币/价格类置顶，同名文件按目录分开显示，行号可直接跳。
+- **纯 Python APK v2 重签**：内置 RSA-2048 自签密钥，`apksigner verify` 实测 v2=true；
+  xapk/apks 进、同格式容器出，base + 全部 split 用同一把 key 重签（签名不一致系统拒绝一起装）；
+  `.so` 16384 对齐、`resources.arsc` 强制 STORED、其余条目 4 对齐，`extractNativeLibs=false` 的包也能装上。
+- **回包目录自动填**：网页资源导出后 `web_dir` 回写状态，前端自动填入回包框；
+  手动改过不覆盖，本地留存上次目录；后端空 `webdir` 兜底用状态里的 `web_dir`。
+- 自检 58 → **61 项**：容器回包（条目名/顺序不变、v2 块、旧 v1 签名清零、辅助报告不入包）、
+  数值定位（重名路径、货币置顶）、网页资源导出（前缀保留、web_dir 回写）；门禁 `must` 同步钉住。
+
+### Fixed
+- 非 Unity 包跑完不再空跑 Unity 管线（对象 0/0 仍打"硬门槛全过"的误导日志）。
+- 网页资源路径曾剥掉 `assets/` 前缀，回包一个文件都替换不到且不报错。
+- 回包白名单收紧：只覆盖 zip 内已存在条目，排除 `_数值候选.txt` / `report.json` / `文件清单.txt`，
+  不新增 `dex/so/manifest` 路径。
+
+### beta.28 ~ beta.40（累计摘要）
+- xapk / 解压目录入口：选目录进入、扫描列表折叠分包、容器展开后扫全部分包；
+  MOD 探针在 base 同目录自动补入 split。
+- 门禁大修：SKIP 也拦、fail-on-warn 只算新增、基线棘轮、三条防事故规则。
+- 修复运行时版本戳写死、导致前几版修复不进用户手机的问题。
+
 ## [1.2.0-beta.27] - 2026-12-17
 
 五版连发，主线只有一条：**真包上的白模和体积究竟是怎么回事**。测试包是

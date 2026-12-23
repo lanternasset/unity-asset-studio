@@ -431,12 +431,30 @@ def scan_selfcheck(path):
         "贴图硬门槛": "贴图硬门槛",
         "兜底注入": "兜底注入",
         "依赖闭包": "依赖闭包",
+        # beta.35 补: 这两项是用户点名要的真反例。只查项名不够 ——
+        # PLAN 里留个名字、实现被删照样"有"，所以同时钉住实测调用与夹具特征。
+        "扫描白名单": "扫描列表只出 .apk/.xapk/.apks/.aab(.zip 不进列表)",
+        "_apk_find([_sc])": "扫描白名单的实测调用(防只留 PLAN 不留实现)",
+        "多分包探针": "Mod 探针扫全部分包",
+        "split_config.arm64_v8a.apk": "多分包夹具(字段只写在 split 里)",
+        "_mod_fingerprint": "非 Unity 包必须给引擎/库实证",
+        "容器回包": "xapk 进改完还是 xapk(回包往返回归)",
+        "APK Sig Block 42": "回包产物必须真有 v2 签名块, 不是只跑通不验",
+        "数值定位": "同名文件不许撞名 + 货币类排最前(真机日志出过 core.js 撞名)",
+        "网页资源导出": "落盘必须保留 assets/ 前缀(剥掉=回包全落空) + web_dir 回写",
     }
     missing = [k for k in must if k not in text]
     if missing:
         emit("SELFCHECK_XAPK_COVERAGE", "FAIL", path, 0,
              "自检缺关键项断言: " + ", ".join(f"{k}({must[k]})" for k in missing),
              "这些项对应真实事故, 只能改不能删; 真要下线请同步改这条规则并说明")
+
+
+# 环境缺工具导致的 SKIP 不算"检查没跑"。
+# 本地/CI 没装 apksigner 时 APK_SIGNER_NO_TOOL 会一直红, 逼人每次 --allow-skip,
+# 那个开关一开就把真正的 DYN_SKIP_ARCH 也放过去了 —— 闸门等于没关。
+# 只豁免这一类环境项, 且下面会单独打印出来, 不静默吞掉。
+SKIP_EXEMPT = {"APK_SIGNER_NO_TOOL"}
 
 
 # ---------------- version / APK checks ----------------
@@ -920,7 +938,12 @@ def main():
                     if f["severity"] == "FAIL" and not f.get("baseline")])
     new_warn = len([f for f in FINDINGS
                     if f["severity"] == "WARN" and not f.get("baseline")])
-    new_skip = len([f for f in FINDINGS if f["severity"] == "SKIP"])
+    new_skip = len([f for f in FINDINGS
+                    if f["severity"] == "SKIP" and f["rule"] not in SKIP_EXEMPT])
+    for f in FINDINGS:
+        if f["severity"] == "SKIP" and f["rule"] in SKIP_EXEMPT:
+            print("[豁免] %s %s · %s (环境缺工具, 不计入严格失败)"
+                  % (f["rule"], f["file"], f["message"][:70]))
     print("\n===== SUMMARY =====")
     print(f"FAIL={new_fail}(新增) 存量={base_n} WARN={counts['WARN']}(新增 {new_warn}) "
           f"FAIL总={counts['FAIL']} SKIP={counts['SKIP']} INFO={counts['INFO']}")

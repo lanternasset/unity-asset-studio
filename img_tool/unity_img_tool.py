@@ -12,7 +12,7 @@ Unity 素材导出工具后端
 - 启动: python3 unity_img_tool.py  (壳 APK / 浏览器访问 http://localhost:8080)
 """
 import os, sys, types, re, io, gc, json, time, shutil, subprocess, threading, traceback, tempfile, zipfile
-import struct, math, pickle, zlib, plistlib
+import struct, math, pickle, zlib, plistlib, hashlib, base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer   # 多线程: 一个挂住的连接不堵队列
 from urllib.parse import urlparse, parse_qs
@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.34"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.44"
 def _pick_root(preferred="/storage/emulated/0"):
     """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
     没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
@@ -101,6 +101,12 @@ LIB_MIME = {
 
 # ---- APK 直解配置 ----
 APK_ACCEPT_EXT = (".apk", ".zip", ".xapk", ".apks", ".aab")
+# 扫描列表只列这四个。.zip 不进列表: 存储里叫 .zip 的绝大多数是备份、资源包、
+# 日志打包, 全列出来 Downloads 就成了垃圾场, 真正要的包反被埋掉。
+# 改名成 .zip 的容器照样能解 —— 那是用户在选包框里手动指过来之后, 由
+# _apk_entry_ok 放行、_expand_apk_bundle 按结构识别, 不依赖扩展名,
+# 所以不需要靠扫描列表来兜这个场景。
+APK_SCAN_EXT = (".apk", ".xapk", ".apks", ".aab")
 # 会被当成"容器"再拆一层的扩展名。.zip 也在内: APKPure/网盘下来的分包包
 # 一半以上正经扩展名是 .zip, 只认 .xapk 的话用户改个名就解不出来。
 # 拆出来没有内部 apk/obb 时 _expand_apk_bundle 会原样退回普通包, 不会误伤。
@@ -4692,9 +4698,449 @@ def _kinds(cfg):
     }
 
 
+WEB_SHELL_DIRS = ("assets/public/", "assets/www/", "assets/web/", "assets/static/")
+WEB_SHELL_EXT = (".js", ".json", ".html", ".css", ".map", ".wasm", ".xml",
+                 ".txt", ".atlas", ".csv")
+# 数值定位只挑跟"钱/血/伤害/价格/解锁"沾边的键, 否则 width/height/id 会淹掉结果
+NUM_HINT = ("gold", "coin", "gem", "diamond", "cash", "money", "price", "cost",
+            "reward", "hp", "health", "damage", "atk", "attack", "energy",
+            "life", "star", "unlock", "exp", "level", "score", "amount")
+# 货币/价格类: 清单里排最前, 装机最常改的就是钱
+NUM_MONEY = ("gold", "coin", "gem", "diamond", "cash", "money", "credit",
+             "price", "cost", "reward", "ticket")
+NUM_KEY_RE = re.compile(
+    r"""["']?([A-Za-z_$][\w$]{2,28})["']?\s*[:=]\s*(-?\d+(?:\.\d+)?)(?=[,;}\s)\]|]|$)""")
+
+
+
+# ---------------- mod 回包: 纯 Python APK v2 签名 ----------------
+# 不依赖 java / apksigner, 只做 APK Signature Scheme v2(Android 7.0+ 原生支持,
+# 本工具 minSdk 24 正好覆盖)。固定自签密钥, 签名与原版必然不同 ——
+# 装之前必须先卸载原版, 否则包名相同签名不同会装不上。
+MOD_N = int("22326510313570935224216246165332266637572165430592969778161986681947753911573981109384402113283496800764918893399890301720610326414419863465834192992198200577716089206214434339480641224739584944816556980583630330800320909296907606056242726032553949783903090961095430264831438766279902712726521693228790105297690728279898063212601333113069317575095136193131515187776199845119070564778185599442738999010382196205224148789477954344827134004733663173353920805074991682156033796121504690466019940994191494218200420117504434197799490805491441827926201245748783785219309370812376533187807112026039237834127372587845992058823")
+MOD_D = int("39177086013407045650317657338804197069148710263182500335514724024962871352533802700447170957285230207180152779971426594105164831128344054481757361400472909447142076364720081008289572925905248465048812926547102980637455247709604875054822672593248153335502929040480560301136998308164682728284022685220728170486901031949073255090358483443492691885308957756946219466526256508906545446430133721844539577022669548281049635712319813623425686795373199127011087142062510984474229258318941252150070344270209726765960083205764869710588264398752490354872833906465105992458559223295852191280261433209601338073584644869628130473")
+MOD_E = 65537
+MOD_CERT = base64.b64decode("MIIDZzCCAk+gAwIBAgIUQi0eEAr/dAJFELVMYaWUFFQoxEUwDQYJKoZIhvcNAQELBQAwQzEdMBsGA1UEAwwUVW5pdHlBc3NldFN0dWRpbyBNb2QxFTATBgNVBAoMDGxhbnRlcm5hc3NldDELMAkGA1UEBhMCQ04wHhcNMjYxMjIwMDkxNTM2WhcNMzYxMjE3MDkxNTM2WjBDMR0wGwYDVQQDDBRVbml0eUFzc2V0U3R1ZGlvIE1vZDEVMBMGA1UECgwMbGFudGVybmFzc2V0MQswCQYDVQQGEwJDTjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALDcKuEhxw9akXJ5h0w+9Ie4Kqy4CCP2P6iZSC2EcNnPW+kefGQ6PoXSePEnQhilTkS0HQhvzv2OT+7cNi+UOQ3/Th227BzehTUtursCS02UTrvUeO0LY8hE8vKKYQIkfqSlSz8zyNHVQ4wPwT+QQgN+HcuPNpxTNhhmMNH6dpiry4IdvvWEKrJyIQgpz8zxugsBS/Lyw3lGDESf4EHRZQFbHeHDiyN0Js+kW0zPWHWY1y+q83ngco/KiHNeKsW9GroIukyqFb/pT/L6HDByGxmhF88TxBFzVJ3proCWooRSO8i6LYbF7ZeoTRK8scVoZpF6G9zEYuqsSQUCyzTYD8cCAwEAAaNTMFEwHQYDVR0OBBYEFEFL4D/1RaVO5yd+oGUFgCsONlsmMB8GA1UdIwQYMBaAFEFL4D/1RaVO5yd+oGUFgCsONlsmMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABw8eh/27YoJ82NyQdVqGWPRTFqWYQPx0xi9d6oLCxerlCUTXrFjYZCInGnqLraND1UiiO/sx3JDaAZtCTVLmQhLzt2w2RvG9VN0Dl9rfJnQkLu6ETdVx8kWDRpzNXpUWcp/N+fv3Ujp0bhiZwFulMWwHvWAQ6ZC9hL538lKDBqJWv1EvDS+XV6W8A/d9By78KIKaSsMM/8fcsp4A0twKbbEuPqc+O1cduSyN3GHzje5OTpV8GuN4wwLj5wohA0O5kOCU/K6ro/zttGF0f+WjT1uRC91HJVUKnkFDM17xvJCyorkePc6kn41AnE0Y308dBKxB+pTwKQFKssAb1PJ2sM=")
+MOD_SPKI = base64.b64decode("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsNwq4SHHD1qRcnmHTD70h7gqrLgII/Y/qJlILYRw2c9b6R58ZDo+hdJ48SdCGKVORLQdCG/O/Y5P7tw2L5Q5Df9OHbbsHN6FNS26uwJLTZROu9R47QtjyETy8ophAiR+pKVLPzPI0dVDjA/BP5BCA34dy482nFM2GGYw0fp2mKvLgh2+9YQqsnIhCCnPzPG6CwFL8vLDeUYMRJ/gQdFlAVsd4cOLI3Qmz6RbTM9YdZjXL6rzeeByj8qIc14qxb0augi6TKoVv+lP8vocMHIbGaEXzxPEEXNUnemugJaihFI7yLothsXtl6hNEryxxWhmkXob3MRi6qxJBQLLNNgPxwIDAQAB")
+MOD_CHUNK = 1024 * 1024
+MOD_V2_ID = 0x7109871A
+MOD_ALG = 0x0103          # RSASSA-PKCS1-v1_5 + SHA-256
+MOD_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+MOD_OLD_SIGS = ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA")
+
+
+def _m_lp(b):
+    """uint32 小端长度前缀"""
+    return struct.pack("<I", len(b)) + b
+
+
+def _m_rsa_sign(msg):
+    """PKCS#1 v1.5 + SHA-256, 纯 pow 实现"""
+    t = MOD_DIGEST_INFO + hashlib.sha256(msg).digest()
+    k = (MOD_N.bit_length() + 7) // 8
+    em = b"\x00\x01" + b"\xff" * (k - 3 - len(t)) + b"\x00" + t
+    return pow(int.from_bytes(em, "big"), MOD_D, MOD_N).to_bytes(k, "big")
+
+
+def _m_content_digest(segs):
+    """v2 摘要: 每段按 1MB 切块, 块摘要 = H(0xa5|u32le(len)|数据);
+    所有段的块摘要按序拼接, 共用 H(0x5a|u32le(总块数)|拼接)。空段不产块。"""
+    chunks = []
+    for seg in segs:
+        if not seg:
+            continue
+        for i in range(0, len(seg), MOD_CHUNK):
+            chunks.append(seg[i:i + MOD_CHUNK])
+    body = b"".join(hashlib.sha256(b"\xa5" + struct.pack("<I", len(c)) + c).digest()
+                    for c in chunks)
+    return hashlib.sha256(b"\x5a" + struct.pack("<I", len(chunks)) + body).digest()
+
+
+def _m_v2_value(digest):
+    alg = struct.pack("<I", MOD_ALG)
+    drec = struct.pack("<I", 8 + len(digest)) + alg + _m_lp(digest)
+    signed = _m_lp(drec) + _m_lp(_m_lp(MOD_CERT)) + _m_lp(b"")
+    sig = _m_rsa_sign(signed)
+    srec = struct.pack("<I", 8 + len(sig)) + alg + _m_lp(sig)
+    signer = _m_lp(signed) + _m_lp(srec) + _m_lp(MOD_SPKI)
+    return _m_lp(_m_lp(signer))
+
+
+def _m_block(value):
+    pair = struct.pack("<Q", 4 + len(value)) + struct.pack("<I", MOD_V2_ID) + value
+    size = len(pair) + 8 + 16
+    return struct.pack("<Q", size) + pair + struct.pack("<Q", size) + b"APK Sig Block 42"
+
+
+def _m_sign_v2(path):
+    """就地打 v2 签名, 返回摘要 hex"""
+    data = open(path, "rb").read()
+    eocd = data.rfind(b"PK\x05\x06")
+    if eocd < 0:
+        raise ValueError("找不到 EOCD, 不是合法 zip")
+    cd_size, cd_off = struct.unpack("<II", data[eocd + 12:eocd + 20])
+    part1 = data[:cd_off]
+    part2 = data[cd_off:cd_off + cd_size]
+    stub = _m_block(_m_v2_value(b"\x00" * 32))
+    eo = bytearray(data[eocd:])
+    struct.pack_into("<I", eo, 16, cd_off)
+    digest = _m_content_digest([part1, part2, bytes(eo)])
+    block = _m_block(_m_v2_value(digest))
+    if len(block) != len(stub):
+        raise ValueError("签名块长度不稳定, 拒绝写出")
+    struct.pack_into("<I", eo, 16, cd_off + len(block))
+    tmp = path + ".sig"
+    with open(tmp, "wb") as w:
+        w.write(part1)
+        w.write(block)
+        w.write(part2)
+        w.write(bytes(eo))
+    os.replace(tmp, path)
+    return digest.hex()
+
+
+MOD_SIG_SUFFIX = (".SF", ".RSA", ".DSA", ".EC")
+
+
+def _m_is_old_sig(nm):
+    """META-INF 顶层的旧签名文件必须丢掉: 留着会和重写后的内容摘要对不上,
+    系统验 v1 直接判签名无效。"""
+    up = nm.upper()
+    if not up.startswith("META-INF/"):
+        return False
+    tail = up[9:]
+    if not tail or "/" in tail:
+        return False
+    return tail.endswith(MOD_SIG_SUFFIX) or tail == "MANIFEST.MF"
+
+
+MOD_ALIGN_SO = 16384
+
+
+def _m_zip_pad(zp, nm, align):
+    """zipalign 的活, 纯 Python 干: 往 extra 字段塞零字节, 把本条目数据起点顶到
+    align 边界。跳过这步, extractNativeLibs=false 的包会 INSTALL_FAILED_INVALID_APK,
+    或者装上了 native 一加载就崩。"""
+    pos = zp.fp.tell()
+    if pos < 0 or align <= 1:          # 0 是合法起点, 0 号条目照样要补
+        return b""
+    k = (-(pos + 30 + len(nm.encode("utf-8")) + 4)) % align
+    if k > 65000:
+        return b""
+    return struct.pack("<HH", 0xD935, k) + b"\x00" * k
+
+
+def _m_put(out, nm, fp, size, crc, ct, dt, align=0):
+    """流式写一个条目: 预置 CRC/size 让 zipfile 不写 data descriptor;
+    STORED 条目按 zipalign 规则对齐。"""
+    zi = zipfile.ZipInfo(nm, date_time=dt)
+    zi.compress_type = ct
+    zi.CRC = crc
+    zi.file_size = size
+    if ct == zipfile.ZIP_STORED:
+        zi.compress_size = size
+    if align > 1:
+        # deflated 的条目也要 4 对齐: Android 安装时不查, 但 zipalign -c 会判 BAD,
+        # 个别 ROM 的严格校验直接拒装。代价是每条最多 7 字节。
+        zi.extra = _m_zip_pad(out, nm, align)
+    with out.open(zi, "w") as w:
+        while True:
+            blk = fp.read(1 << 20)
+            if not blk:
+                break
+            w.write(blk)
+
+
+def _m_ext_ct(nm, orig_ct):
+    """.so 和 resources.arsc 必须 STORED: 系统要 mmap 直接映射, 压了就只
+    能先解到本地目录。"""
+    low = nm.lower()
+    if low.endswith(".so") or low.endswith("resources.arsc"):
+        return zipfile.ZIP_STORED
+    return orig_ct
+
+
+def _mod_repack_one(src, dst, repl):
+    """重写单个包: 只覆盖 zip 里已存在的同名条目, 绝不新增路径。"""
+    hit = 0
+    tmp = dst + ".part"
+    with zipfile.ZipFile(src) as zf, zipfile.ZipFile(tmp, "w") as out:
+        for info in zf.infolist():
+            nm = info.filename
+            if _m_is_old_sig(nm):
+                continue
+            if info.is_dir():
+                out.writestr(info, b"")
+                continue
+            ct = _m_ext_ct(nm, info.compress_type)
+            align = MOD_ALIGN_SO if nm.lower().endswith(".so") else 4
+            if nm in repl:
+                with open(repl[nm], "rb") as f:
+                    raw = f.read()
+                hit += 1
+                _m_put(out, nm, io.BytesIO(raw), len(raw), zlib.crc32(raw),
+                       ct, info.date_time, align)
+            else:
+                with zf.open(info) as sf:
+                    _m_put(out, nm, sf, info.file_size, info.CRC, ct,
+                           info.date_time, align)
+    digest = _m_sign_v2(tmp)
+    os.replace(tmp, dst)
+    return hit, digest
+
+
+def _m_is_bundle(path):
+    """容器判据: 是 zip 且里面真挂着 .apk 条目(xapk/apks 都是这结构)。"""
+    if not os.path.isfile(path):
+        return False
+    try:
+        with zipfile.ZipFile(path) as zf:
+            for inf in zf.infolist():
+                if inf.filename.lower().endswith(".apk"):
+                    return True
+    except Exception:
+        return False
+    return False
+
+
+def _mod_repack_container(container, webdir, out_path, repl):
+    """原容器(xapk/apks)里就地重签, 出来的还是 xapk, 不用解压完再手工压回去。
+    逐条目过一遍: .apk 的解开 → 替换 → 重签 → 写回同名条目;
+    manifest.json / icon.png / obb 原样流式复制, 一个字节不动。"""
+    td = tempfile.mkdtemp(prefix=".modx_")
+    part = out_path + ".part"
+    n_apk = 0
+    hit = 0
+    digs = []
+    try:
+        with zipfile.ZipFile(container) as zf, zipfile.ZipFile(part, "w") as out:
+            for info in zf.infolist():
+                nm = info.filename
+                if info.is_dir():
+                    out.writestr(info, b"")
+                    continue
+                if not nm.lower().endswith(".apk"):
+                    with zf.open(info) as sf:
+                        _m_put(out, nm, sf, info.file_size, info.CRC,
+                               info.compress_type, info.date_time)
+                    continue
+                t1 = os.path.join(td, "in.apk")
+                t2 = os.path.join(td, "out.apk")
+                with zf.open(info) as sf, open(t1, "wb") as df:
+                    shutil.copyfileobj(sf, df, 1 << 20)
+                h, dg = _mod_repack_one(t1, t2, repl)
+                hit += h
+                n_apk += 1
+                digs.append("%s:%s" % (nm, dg[:12]))
+                _log("  重签 %s%s" % (nm, "" if h else " (内容未变, 只换签名)"))
+                sz = os.path.getsize(t2)
+                crc = 0
+                with open(t2, "rb") as rf:
+                    for blk in iter(lambda: rf.read(1 << 20), b""):
+                        crc = zlib.crc32(blk, crc)
+                with open(t2, "rb") as rf:
+                    _m_put(out, nm, rf, sz, crc, zipfile.ZIP_STORED, info.date_time)
+                os.remove(t1)
+                os.remove(t2)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    os.replace(part, out_path)
+    return {"ok": True, "out": out_path, "multi": False, "container": True,
+            "apps": n_apk, "hit": hit, "scanned": len(repl),
+            "digests": digs, "size": os.path.getsize(out_path)}
+
+
+def _mod_repack(apks, webdir, out_path):
+    """把改过的 web 目录写回原包并重签, 输出保持输入形态。
+
+    .xapk/.apks 容器 → 回包还是同扩展名的容器(内部每个 apk 都重签)。
+    单 apk        → 一个重签好的 .apk。
+    多分包目录    → 输出目录, 每个包同一把 key 重签, 附带装法说明。
+
+    全部重签是必须的: 签名不一致系统拒绝一起装; 只装 base 又缺 split 里的 so。
+    """
+    repl = {}
+    for root, _dirs, files in os.walk(webdir):
+        for fn in files:
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, webdir).replace(os.sep, "/")
+            if rel.startswith("_") or rel in ("report.json", "文件清单.txt"):
+                continue                      # 辅助报告不是包内条目
+            repl[rel] = full
+    if not repl:
+        return {"ok": False, "msg": "目录里没有可回包的文件: " + webdir}
+    if len(apks) == 1 and _m_is_bundle(apks[0]):
+        return _mod_repack_container(apks[0], webdir, out_path, repl)
+    multi = len(apks) > 1
+    if multi:
+        os.makedirs(out_path, exist_ok=True)
+        targets = [(a, os.path.join(out_path, os.path.basename(a))) for a in apks]
+    else:
+        targets = [(apks[0], out_path)]
+    total = 0
+    digs = []
+    for src, dst in targets:
+        h, dg = _mod_repack_one(src, dst, repl)
+        total += h
+        digs.append("%s:%s" % (os.path.basename(dst), dg[:12]))
+    size = 0
+    for _s, _d in targets:
+        size += os.path.getsize(_d)
+    if multi:
+        with open(os.path.join(out_path, "_装法.txt"), "w", encoding="utf-8") as f:
+            f.write("这是分包包(base + split), 不能只装 base.apk。\n"
+                    "用 SAI(Split APKs Installer)或 MT 管理器, 选这个目录里全部 apk 一起装。\n"
+                    "装之前先卸载原版 —— 签名换了, 覆盖安装一定失败。\n\n")
+            for _s, _d in targets:
+                f.write(os.path.basename(_d) + "\n")
+    return {"ok": True, "out": out_path, "multi": multi, "container": False,
+            "apps": len(targets), "hit": total, "scanned": len(repl),
+            "digests": digs, "size": size}
+
+
+def _web_num_scan(dst, limit=800):
+    """在导出的网页资源里找"键 = 数字", 把疑似数值配置挑出来写成清单。
+
+    H5 的数值基本不加密, 但打包后是几 MB 的压缩 js, 人眼翻不动。
+    这里只定位不改文件: 输出 文件:行 键 = 值, 拿着行号直接改。"""
+    files = []
+    for root, _dirs, names in os.walk(dst):
+        for f in names:
+            if not f.lower().endswith((".js", ".json")):
+                continue
+            p = os.path.join(root, f)
+            try:
+                sz = os.path.getsize(p)
+            except OSError as _oe:
+                sz = 0
+                _log("数值扫描跳过 %s（%s）" % (f, str(_oe)[:40]))
+            if sz and sz <= 12 * 1024 * 1024:
+                files.append(p)
+    if not files:
+        return 0
+    hits, per_file = [], {}
+    stop = False
+    for p in files:
+        rel = os.path.relpath(p, dst).replace(os.sep, "/")
+        c = 0
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace") as fh:
+                for ln, line in enumerate(fh, 1):
+                    if len(line) > 4000:
+                        line = line[:4000]
+                    for m in NUM_KEY_RE.finditer(line):
+                        if not any(h in m.group(1).lower() for h in NUM_HINT):
+                            continue
+                        hits.append((rel, ln, m.group(1), m.group(2),
+                                     line.strip()[:110]))
+                        c += 1
+                        if len(hits) >= limit:
+                            stop = True
+                            break
+                    if stop:
+                        break
+        except OSError as _oe:
+            _log("数值扫描读不动 %s（%s）" % (rel, str(_oe)[:40]))
+        if c:
+            per_file[rel] = c
+        if stop:
+            break
+    # 货币/价格类排最前: 44 条候选平铺出来人眼找不到金币在哪, 而装机最常改的
+    # 就是钱。同级按 文件/行 排, 保证同一个包每次跑顺序一致。
+    def _prio(k):
+        kl = k.lower()
+        return 0 if any(x in kl for x in NUM_MONEY) else 1
+    hits.sort(key=lambda x: (_prio(x[2]), x[0], x[1]))
+    out = os.path.join(dst, "_数值候选.txt")
+    with open(out, "w", encoding="utf-8") as w:
+        w.write("# 数值候选（自动扫描，只列命中关键词的，不是全部）\n")
+        w.write("# 关键词: %s\n" % " ".join(NUM_HINT))
+        w.write("# 货币/价格类排在前面（%s）\n" % " ".join(NUM_MONEY))
+        w.write("# 格式: 文件:行<TAB>键 = 值<TAB>| 原片段\n#\n")
+        for rel, ln, k, v, snip in hits:
+            w.write("%s:%d\t%s = %s\t| %s\n" % (rel, ln, k, v, snip))
+    top = sorted(per_file.items(), key=lambda x: -x[1])[:4]
+    # 只写 basename 会出现 "core.js 22条、core.js 22条" —— 两个不同目录的同名
+    # 文件看起来像一个, 用户不知道该改哪个。撞名就退回完整相对路径。
+    _bn_cnt = {}
+    for _a, _b in top:
+        _bn = _a.rsplit("/", 1)[-1]
+        _bn_cnt[_bn] = _bn_cnt.get(_bn, 0) + 1
+    _parts = []
+    for _a, _b in top:
+        _bn = _a.rsplit("/", 1)[-1]
+        _lab = _bn if _bn_cnt[_bn] == 1 else _a
+        if len(_lab) > 52:
+            _lab = "…" + _lab[-51:]
+        _parts.append("%s %d条" % (_lab, _b))
+    _log("数值候选: %d 条 → web/_数值候选.txt（货币类排最前%s）"
+         % (len(hits), (" · 集中在 %s" % "、".join(_parts)) if _parts else ""))
+    return len(hits)
+
+
+def _web_shell_worker(apks, out):
+    """WebView 套壳包(Capacitor / Cordova / 纯 H5)的网页资源原样导出。
+
+    这类包的数值逻辑在 js/json 里, 但 APK 直解的直读媒体只收图/音/视频,
+    js/json 一个都不会落盘 —— 想改都拿不到文件。这里按 assets/ 起的完整
+    相对路径写出去, 回包时能一一对上原包条目。"""
+    dst = os.path.join(out, "web")
+    n = bad = 0
+    tot = 0
+    seen = set()
+    for p in apks:
+        zf = None
+        try:
+            zf = zipfile.ZipFile(p)
+        except Exception as _ze:
+            bad += 1
+            _log("网页资源: 打不开 %s（%s），跳过" % (os.path.basename(p), str(_ze)[:50]))
+        if zf is None:
+            continue
+        with zf:
+            for i in zf.infolist():
+                if i.is_dir() or i.file_size <= 0:
+                    continue
+                low = i.filename.lower()
+                if not low.startswith(WEB_SHELL_DIRS):
+                    continue
+                if not low.endswith(WEB_SHELL_EXT):
+                    continue
+                if "assets/" not in i.filename:
+                    continue
+                # 必须保留 assets/ 前缀: 回包时按这个相对路径写回 zip 同路径,
+                # 剥掉就会变成 public/x.js, 和包里的 assets/public/x.js 对不上,
+                # 用户改完回包会一个文件都替换不到(实测踩过)。
+                rel = i.filename
+                if not rel or rel in seen:
+                    continue
+                seen.add(rel)
+                fp = os.path.join(dst, rel)
+                try:
+                    d = os.path.dirname(fp)
+                    if d:
+                        os.makedirs(d, exist_ok=True)
+                    with zf.open(i) as src, open(fp, "wb") as w:
+                        shutil.copyfileobj(src, w, 1 << 20)
+                    n += 1
+                    tot += i.file_size
+                except Exception:
+                    bad += 1
+    _log("网页资源导出: %d 个 / %.1f MB → %s%s"
+         % (n, tot / 1048576.0, dst, ("（%d 个失败）" % bad) if bad else ""))
+    if n:
+        # 回包目录不许让人手打: 手机上的路径一个字符错就白改。
+        with LOCK:
+            STATE["web_dir"] = dst
+        _web_num_scan(dst)
+        _log("回包目录已填好: %s" % dst)
+        _log("改完点下方「改完了 → 回包重签」写回原包(纯 Python v2 重签)")
+    return n
+
+
 def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, do_mesh=False,
                 do_text=True, do_font=True, do_mono=True, do_mat=True, do_shader=True, do_clip=True,
-                do_merge=False):
+                do_merge=False, do_web=True):
     """APK 直解: 解必要文件到临时舞台 → 复用导出管线; 再直读包内现成媒体。"""
     t0 = time.time()
     _kerr = _apply_bundle_key(globals().get("STATE", {}).get("cfg") or {})
@@ -4725,6 +5171,19 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
                 and not info.get("godot") and not use_rpg and not info.get("cocos"):
             _log("包里没找到可提取的图片/音频, 可能被加密、分包未拷全, 或引擎不吃这套结构")
         os.makedirs(out, exist_ok=True)
+
+        # WebView 套壳(Capacitor/Cordova/H5): 数值在 js/json, 直读媒体收不到,
+        # 单开一条导出。只有非 Unity 才跑, 免得每个 Unity 包都多扫一遍目录。
+        _is_web_shell = False
+        if not serials:
+            _st = _mod_stack(apks)
+            if _st["stack"].startswith(("Capacitor", "Cordova", "H5")):
+                _is_web_shell = True
+                _log("技术栈: %s" % _st["stack"])
+                if do_web:
+                    _web_shell_worker(apks, out)
+                elif not (do_tex or do_audio or do_generic):
+                    _log("没勾「网页资源」, 这个包的数值都在 js/json 里, 不勾等于白跑")
 
         if use_rpg and not (do_tex or do_audio or do_generic):
             _log("没勾任何提取项")
@@ -4824,7 +5283,12 @@ def _apk_worker(apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic, d
         elif _boot_unitypy() and (do_tex or do_sprite or do_audio):
             _log("未发现 Unity 序列化文件, 跳过引擎内导出")
 
-        if _boot_unitypy():
+        if _is_web_shell:
+            # serials 为空说明包内根本没有 Unity 序列化数据, 硬跑式 worker 只会出
+            # 「对象总数 0 / 进度 0/0 / 硬门槛全过」这种空转, 看着像失败。
+            _log("非 Unity 包, 跳过 Unity 资源管线(没有序列化数据可解)")
+            _write_report(apks[0], out, t0, label="H5")
+        elif _boot_unitypy():
             _worker(apks[0], out, do_tex, do_sprite, do_audio, do_decode, False, env=env,
                     do_mesh=do_mesh, do_text=do_text, do_font=do_font, do_mono=do_mono,
                     do_mat=do_mat, do_shader=do_shader, do_clip=do_clip, do_merge=do_merge)
@@ -4932,7 +5396,9 @@ def _apk_find(roots=None):
                 continue
             dns[:] = [d for d in dns if not d.startswith(".")]
             for fn in fns:
-                if not fn.lower().endswith(APK_ACCEPT_EXT):
+                # 用 APK_SCAN_EXT 而不是 APK_ACCEPT_EXT: 列表里不许出现 .zip,
+                # 手动选中 .zip 仍然放行(见常量定义处的说明)。
+                if not fn.lower().endswith(APK_SCAN_EXT):
                     continue
                 p = os.path.join(dp, fn)
                 if p in seen:
@@ -4991,6 +5457,7 @@ def _snapshot(src, out, total, finished):
             "total": total, "processed": proc,
             "ok": STATE["ok"], "fail": STATE["fail"], "skip": STATE["skip"],
             "aok": STATE["aok"], "afail": STATE["afail"],
+            "web_dir": STATE.get("web_dir") or "",
             "finished": bool(finished), "updated": int(time.time()),
         }
 
@@ -5369,32 +5836,291 @@ def _apk_entry_ok(a):
     return False, "路径不存在: %s" % (a,)
 
 
-def _mod_probe(apks):
-    """入口: 支持单包 / 多包 / 解压后的 xapk 目录。只读, 不写任何文件。"""
-    cands = []
-    for a in apks:
-        if os.path.isdir(a):
-            cands.extend(x for x in _iter_pkgs_in_dir(a) if x.lower().endswith(".apk"))
-        else:
-            cands.append(a)
-    for pkg in cands:
-        r = _mod_scan_one(pkg)
-        if not r:
+def _mod_stack(pkgs):
+    """非 Unity 包的 mod 入口判定。
+
+    只回一句"不是 Unity"等于把人扔在原地 —— 用户要的是"数值到底该去哪改"。
+    这里只读 zip 中央目录(不读内容), 120MB 的包也是秒级, 内存只多几 MB。"""
+    names, dexs, sos, web = [], [], [], []
+    cfg, cfg_path = {}, ""
+    bad = []
+    for p in pkgs:
+        zf = None
+        try:
+            zf = zipfile.ZipFile(p)
+        except Exception as _ze:
+            bad.append("%s(%s)" % (os.path.basename(p), str(_ze)[:40]))
+        if zf is None:
             continue
-        engine, got, names = r
-        cats = _mod_classify(names)
+        with zf:
+            for i in zf.infolist():
+                if i.is_dir() or i.file_size <= 0:
+                    continue
+                n = i.filename
+                low = n.lower()
+                names.append(low)
+                if low.endswith(".dex"):
+                    dexs.append((os.path.basename(p), n, i.file_size))
+                elif low.endswith(".so"):
+                    sos.append(os.path.basename(n))
+                elif low.endswith((".js", ".json", ".html", ".css", ".atlas")):
+                    if ("assets/public/" in low or "assets/www/" in low
+                            or "assets/web/" in low or "assets/static/" in low):
+                        web.append((n, i.file_size))
+                if low.endswith("capacitor.config.json") and i.file_size < 16384:
+                    try:
+                        cfg = json.loads(zf.open(i).read().decode("utf-8", "replace"))
+                        cfg_path = n
+                    except Exception as _ce:
+                        cfg = {"_err": str(_ce)[:80]}
+                        cfg_path = n
+
+    def has(sub):
+        return any(sub in x for x in names)
+
+    web_mb = sum(w[1] for w in web) / 1048576.0
+    dex_mb = sum(d[2] for d in dexs) / 1048576.0
+    shell_so = [s for s in sos if any(k in s.lower() for k in (
+        "libjiagu", "libdexhelper", "libmobisec", "libnesec", "libshell",
+        "libsecshell", "libbaiduprotect", "libexecmain", "libepic"))]
+
+    # 判定顺序很重要: 加固壳优先, 因为它会推翻"改 dex"这条路
+    stack = ""
+    if "capacitor.config.json" in cfg_path.lower() or has("capacitor.config.json") \
+            or (has("assets/public/index.html") and has("android_bridge.js")):
+        stack = "Capacitor（WebView 套壳 / H5 游戏）"
+    elif has("cordova.js") or has("cordova_plugins.js"):
+        stack = "Cordova（WebView 套壳）"
+    elif has("assets/www/index.html") or has("assets/public/index.html"):
+        stack = "H5（网页资源直装）"
+    elif any("libcocos2djs.so" in s or "libcocos.so" in s or "libcocos2d.so" in s
+             for s in sos):
+        stack = "Cocos Creator（原生）"
+    elif shell_so:
+        stack = "原生 Android（加固壳）"
+    elif dexs:
+        stack = "原生 Android（Java/Kotlin）"
+
+    why = []
+    if cfg_path:
+        _wi = cfg.get("webDir") if isinstance(cfg, dict) else None
+        _ai = cfg.get("appId") if isinstance(cfg, dict) else None
+        why.append("%s%s%s" % (os.path.basename(cfg_path),
+                               ("  appId=%s" % _ai) if _ai else "",
+                               ("  webDir=%s" % _wi) if _wi else ""))
+    if has("android_bridge.js"):
+        why.append("android_bridge.js（Capacitor 注入的 JS 桥）")
+    if web:
+        why.append("网页资源 %d 个 / %.2f MB（js·json·html·css）" % (len(web), web_mb))
+    if dexs:
+        why.append("dex %d 个 / %.1f MB%s"
+                   % (len(dexs), dex_mb,
+                      "（多 dex，广告 SDK + 加固的可能性大）" if len(dexs) >= 5 else ""))
+    if shell_so:
+        why.append("加固壳 so: " + "、".join(shell_so[:4]))
+    if sos:
+        why.append("原生库 %d 个: %s" % (len(sos), "、".join(sos[:6])))
+    if any("libunity.so" in s or "libil2cpp.so" in s for s in sos):
+        why.append("注意：包里有 Unity 运行库但没 metadata，可能是剥了 metadata 或封装在 so 里")
+    if not why:
+        why.append("包内条目 %d 个，没有命中任何已知技术栈特征" % len(names))
+
+    targets = [{"file": n, "kb": max(1, int(round(sz / 1024.0)))}
+               for n, sz in sorted(web, key=lambda x: -x[1])[:24]]
+
+    if stack.startswith("Capacitor") or stack.startswith("Cordova") \
+            or stack.startswith("H5"):
+        hint = ("数值逻辑在网页资源里（上列文件优先看 json 与 game/main 开头的 js）；"
+                "改完把这几个文件替换回包里重签名即可，dex 不用动")
+    elif shell_so:
+        hint = ("有加固壳，dex 里是壳的代码，直接改 dex 基本不通；"
+                "优先找 assets 下的配置/资源，或走动态注入")
+    elif stack.startswith("Cocos"):
+        hint = "Cocos 原生包，数值多在 assets 下的 jsb 脚本或 .jsc 里，需要先解脚本"
+    elif dexs:
+        hint = "原生包，数值在 dex 的类里；要改得反编译 smali 再回编"
+    else:
+        hint = "没识别出技术栈，先看上面的条目统计再定"
+    return {"stack": stack or "未识别", "why": why[:8], "targets": targets,
+            "hint": hint, "dex": {"n": len(dexs), "mb": round(dex_mb, 1)},
+            "so": sos[:12]}
+
+
+def _mod_siblings(pkg):
+    """手填或扫描列表点中的是 /data/app/.../base.apk 时, 那 19 个 split 就躺在
+    同一个目录里(split_config.arm64_v8a.apk 等)。只扫 base 必然报"没找到
+    metadata", 而 IL2CPP 的 global-metadata.dat 恰恰经常在某个 split 里。
+
+    只对 basename 恰好是 base.apk 的生效: Downloads 那种目录可能堆着几十个
+    互不相干的 apk, 无条件收同目录会把别人的包也扫进来。"""
+    if os.path.basename(pkg).lower() != "base.apk":
+        return []
+    d = os.path.dirname(pkg)
+    out = []
+    try:
+        for fn in sorted(os.listdir(d)):
+            low = fn.lower()
+            if not low.endswith(".apk") or low == "base.apk":
+                continue
+            if low.startswith("split_") or low.startswith("config."):
+                out.append(os.path.join(d, fn))
+    except Exception as e:
+        _log("Mod 探针: 列同目录失败 %r" % (e,))
+    return out
+
+
+def _mod_fingerprint(pkg):
+    """非 Unity 包别只回一句"没找到": 把实际扫到的引擎/库痕迹列出来。
+
+    没有这一层, 用户看到"不是 Unity 包"只会怀疑工具没打开这个包;
+    列出 libil2cpp.so / .pck / classes.dex 这些实证, 才能判断是他拿错了包,
+    还是 metadata 被剥了。"""
+    try:
+        with zipfile.ZipFile(pkg) as zf:
+            names = [n.lower() for n in zf.namelist()]
+    except Exception as e:
+        return ["打不开: %r" % (e,)]
+    if not names:
+        return ["包是空的(0 个条目)"]
+
+    def has(sub):
+        return any(sub in n for n in names)
+
+    def cnt(ext):
+        return sum(1 for n in names if n.endswith(ext))
+
+    clues = []
+    for lib, label in (("libunity.so", "Unity 运行库"),
+                       ("libil2cpp.so", "IL2CPP 运行库"),
+                       ("libgodot", "Godot 运行库"),
+                       ("libcocos", "Cocos 运行库"),
+                       ("liblove.so", "LÖVE 运行库"),
+                       ("libue4.so", "Unreal UE4 运行库"),
+                       ("libunreal.so", "Unreal 运行库"),
+                       ("libmonobdwgc", "Mono 运行库")):
+        if has(lib):
+            clues.append(label)
+    if cnt(".pck"):
+        clues.append("Godot .pck ×%d" % cnt(".pck"))
+    if cnt(".rpyc") or cnt(".rpy"):
+        clues.append("Ren'Py 脚本 ×%d" % (cnt(".rpyc") + cnt(".rpy")))
+    if has("www/data/") and cnt(".json"):
+        clues.append("RPG Maker MV/MZ 数据 ×%d json" % cnt(".json"))
+    if cnt(".luac") or cnt(".lua"):
+        clues.append("Lua 脚本 ×%d" % (cnt(".luac") + cnt(".lua")))
+    if cnt(".pak"):
+        clues.append("Unreal .pak ×%d" % cnt(".pak"))
+    if has("assets/bin/data/managed/") and cnt(".dll"):
+        clues.append("Unity Mono 程序集 ×%d, 但没有 Assembly-CSharp" % cnt(".dll"))
+    if has("assets/bin/data/") and not has("global-metadata.dat"):
+        clues.append("Unity 数据目录, 但没有 global-metadata.dat")
+    if cnt(".assets") or cnt(".unity3d"):
+        clues.append("Unity 序列化文件 ×%d" % (cnt(".assets") + cnt(".unity3d")))
+    if has("classes.dex"):
+        clues.append("Android 原生(classes.dex)")
+    if cnt(".so"):
+        clues.append("原生库 ×%d" % cnt(".so"))
+    if not clues:
+        clues.append("没有任何已知引擎特征, 只有 %d 个条目" % len(names))
+    return clues
+
+
+def _mod_probe(apks):
+    """入口: 单包 / 多包 / .xapk 容器 / 解压后的目录。
+
+    和导出走同一套展开 —— 先 _expand_apk_bundle 把容器拆成 base + 全部 split,
+    再逐个扫, 而不是扫到第一个就返回。base 里通常只有壳和 native 库, 真正的
+    字段名大多躺在某个 split 的 global-metadata.dat 里; 只扫第一个包等于白扫,
+    用户会以为工具根本没打开这个包。
+    只读: 不写任何源文件。拆包产物自己在 finally 里清掉, 不留给导出流程 ——
+    单独点一次探针不该在存储里留下 .apkbundle_* 垃圾。"""
+    want = [str(x or "").strip() for x in (apks or []) if str(x or "").strip()]
+    if not want:
+        return {"ok": False, "msg": "没有可扫的包"}
+    _st0 = len(_BUNDLE_STAGES)
+    _ph0 = STATE.get("phase")
+    try:
+        try:
+            pkgs = _expand_apk_bundle(want)
+        except Exception as e:
+            _log("Mod 探针: 展开容器失败, 退回按原始路径扫 %r" % (e,))
+            pkgs = list(want)
+        if not pkgs:
+            return {"ok": False, "msg": "容器里没解出任何可扫的包"}
+        # 只有一条 base.apk 时, 同目录的 split_*/config.* 一起收 —— 前端多行框
+        # 修好之前, "主包+19分包"被单行 input 吃掉换行, 后端收到的就是一条
+        # base.apk; 这一层兜底保证即使只有 base 也能扫到 split 里的 metadata。
+        _sib = []
+        for _p in pkgs:
+            _sib.extend(_mod_siblings(_p))
+        if _sib:
+            pkgs = pkgs + [x for x in _sib if x not in pkgs]
+            _log("Mod 探针: base.apk 同目录补入 %d 个 split" % len(_sib))
+
+        all_names, engines, payloads, per_pkg, clues, seen = \
+            set(), [], [], [], [], set()
+        for pkg in pkgs:
+            if pkg in seen:
+                continue
+            seen.add(pkg)
+            r = _mod_scan_one(pkg)
+            if not r:
+                for c in _mod_fingerprint(pkg):
+                    clues.append("%s: %s" % (os.path.basename(pkg), c))
+                # 扫过就必须出现在逐包列表里。只列有 metadata 的包, 会让
+                # "扫了 2 个包" 下面只躺 1 条, 用户以为 base 根本没被打开。
+                per_pkg.append({"pkg": os.path.basename(pkg),
+                                "engine": "非 Unity 负载", "strings": 0})
+                continue
+            engine, got, names = r
+            if engine not in engines:
+                engines.append(engine)
+            for g in got:
+                g2 = dict(g)
+                g2["pkg"] = os.path.basename(pkg)
+                payloads.append(g2)
+            all_names.update(names)
+            per_pkg.append({"pkg": os.path.basename(pkg),
+                            "engine": engine, "strings": len(names)})
+
+        if not payloads:
+            # 不是 Unity 不等于"没救了"。用户要的是 mod 入口, 所以这里要把
+            # 技术栈、可改文件、以及"该往哪下手"一起给出去。
+            st = _mod_stack(pkgs)
+            return {"ok": False,
+                    "scanned": len(seen),
+                    "pkg_list": [os.path.basename(x) for x in pkgs][:20],
+                    "clues": clues[:40],
+                    "stack": st["stack"],
+                    "why": st["why"],
+                    "targets": st["targets"],
+                    "hint": st["hint"],
+                    "dex": st["dex"],
+                    "so": st["so"],
+                    "msg": "扫了 %d 个包，没有 Unity 的 metadata —— 这是 %s"
+                           % (len(seen), st["stack"])}
+        cats = _mod_classify(sorted(all_names))
         return {
             "ok": True,
-            "pkg": os.path.basename(pkg),
-            "engine": engine,
-            "payloads": got,
-            "total_strings": len(names),
+            "pkg": os.path.basename(pkgs[0]),
+            "engine": "+".join(engines),
+            "payloads": payloads,
+            "total_strings": len(all_names),
             "cats": [{"cat": c, "items": v} for c, v in cats],
             "hit": sum(len(v) for _, v in cats),
+            "scanned": len(seen),
+            "pkgs": per_pkg,
+            "clues": clues[:40],
             "note": "只读扫描，未修改任何字节",
         }
-    return {"ok": False, "msg": "这个包里没找到 global-metadata.dat 或 Assembly-CSharp.dll，"
-                                "不是 Unity 包，或者用了别的引擎"}
+    finally:
+        # 只删本次探针新展开的那几条; 导出流程正在用的条目不能碰。
+        while len(_BUNDLE_STAGES) > _st0:
+            shutil.rmtree(_BUNDLE_STAGES.pop(), ignore_errors=True)
+        # 展开过程会把 STATE["phase"] 改成 unpack_bundle, 探针结束后要还回去,
+        # 否则界面上会一直显示"解压容器"。
+        if _ph0 is not None:
+            STATE["phase"] = _ph0
 
 
 def _expand_apk_bundle(apks):
@@ -5429,6 +6155,8 @@ def _expand_apk_bundle(apks):
             out.append(a)
             continue
         _BUNDLE_STAGES.append(tmp)
+        with LOCK:
+            STATE["bundle_src"] = a          # 回包时压回同一个 xapk
         inner, seq = [], 0
         need = _bundle_need(a)
         if need:
@@ -5771,7 +6499,7 @@ def _write_report(src, out, t0, label="Unity"):
         for _b in bad[:3]:
             _log("  ✗ %s · %s" % (_b.get("rel", "?"), _b.get("why", "") or "未知"))
     elif checked:
-        _log("体检: %d 个产物头部全部正常" % checked)
+        _log("体检: 白名单内 %d 个产物头部全部正常(png/wav/obj/json/otf/ttf)" % checked)
     return rep
 
 
@@ -6098,7 +6826,7 @@ def _worker(src, out, do_tex, do_sprite, do_audio, do_decode, resume_flag, env=N
                 _tr = time.time()
                 try:
                     data = o.read()
-                except BaseException as _re1:
+                except Exception as _re1:
                     # "Expected to read N bytes, but only read M bytes" 是
                     # check_read 的长度断言: 类型树比实际数据多算了若干字节。
                     # 这种对象字段多半还是读得出来的, 只是末尾校验没过; 直接判
@@ -9354,6 +10082,87 @@ class Handler(BaseHTTPRequestHandler):
                 res = {"ok": False, "msg": "探针出错: %r" % (e,)}
             self._send(200, json.dumps(res, ensure_ascii=False)); return
 
+        if self.path.startswith("/api/mod/repack"):
+            with LOCK:
+                if STATE["running"]:
+                    self._send(200, json.dumps({"ok": False, "msg": "已在运行"})); return
+            cfg = self._read_cfg()
+            apks = []
+            for x in (cfg.get("apks") or []):
+                x = str(x or "").strip()
+                if x and x not in apks:
+                    apks.append(x)
+            one = str(cfg.get("apk") or "").strip()
+            if one and one not in apks:
+                apks.insert(0, one)
+            apks = [a for a in apks if os.path.isfile(a)]
+            # 原容器(xapk/apks)还在的话, 就压回同一个容器 —— 让人拿到还是 xapk,
+            # 不用解压完 4 个 apk 再自己手工压。前端没填就用探针时记下的那个。
+            ct = str(cfg.get("container") or "").strip()
+            if not ct:
+                with LOCK:
+                    ct = str(STATE.get("bundle_src") or "")
+            ct = ct if (ct and os.path.isfile(ct) and _m_is_bundle(ct)) else ""
+            if ct:
+                apks = [ct]
+            if not apks:
+                self._send(200, json.dumps({"ok": False, "msg": "原包路径不存在(填入的都不对)"},
+                                           ensure_ascii=False)); return
+            apk = apks[0]
+            webdir = str(cfg.get("webdir") or "").strip()
+            if not webdir:
+                with LOCK:
+                    webdir = str(STATE.get("web_dir") or "")
+            if not webdir or not os.path.isdir(webdir):
+                self._send(200, json.dumps({"ok": False, "msg": "改好的目录不存在: " + webdir},
+                                           ensure_ascii=False)); return
+            _nm = _safe_name(str(cfg.get("name") or os.path.splitext(os.path.basename(apk))[0])) or "mod"
+            _ext = os.path.splitext(apk)[1].lower()
+            if ct:
+                # 保持原容器格式: .apks 还是 .apks, 其余(xapk/改了名的 zip)统一出 .xapk
+                out_apk = os.path.join(ROOT_OUT, _nm + "-mod" + (".apks" if _ext == ".apks" else ".xapk"))
+            elif len(apks) > 1:
+                out_apk = os.path.join(ROOT_OUT, _nm + "-mod")
+            else:
+                out_apk = os.path.join(ROOT_OUT, _nm + "-mod.apk")
+            with LOCK:
+                STATE.update({"started": time.time(), "phase_at": time.time(), "running": True,
+                              "done": False, "error": "", "phase": "repack", "paused": False,
+                              "processed": 0, "total": 0, "ok": 0, "fail": 0, "skip": 0,
+                              "aok": 0, "afail": 0, "cur": "", "logs": [],
+                              "task": _nm, "out_dir": ROOT_OUT, "cfg": cfg, "mode": "repack"})
+            PAUSE_EVT.set()
+
+            def _rp():
+                try:
+                    if ct:
+                        _log("回包: 压回原容器 %s → %s"
+                             % (os.path.basename(ct), os.path.basename(out_apk)))
+                    else:
+                        _log("回包: %d 个包 → %s" % (len(apks), out_apk))
+                        for _a in apks:
+                            _log("   " + os.path.basename(_a))
+                    res = _mod_repack(apks, webdir, out_apk)
+                    if not res.get("ok"):
+                        raise RuntimeError(res.get("msg") or "回包失败")
+                    _log("回包完成: 替换 %d 个条目 / 目录内 %d 个文件 · %d 个包 · %s"
+                         % (res.get("hit", 0), res.get("scanned", 0),
+                            res.get("apps", 1), _sz(res.get("size", 0))))
+                    _log("v2 摘要: " + " | ".join(res.get("digests") or [])[:200])
+                    if res.get("container"):
+                        _log("容器内每个 apk 都用同一把 key 重签, 签名一致, 能一起装")
+                    elif res.get("multi"):
+                        _log("分包包: 用 SAI 或 MT 把该目录里全部 apk 一起装, 不能只装 base")
+                    _log("装之前先卸载原版: 签名换了, 覆盖安装会失败")
+                    with LOCK:
+                        STATE.update({"running": False, "done": True, "ok": res.get("hit", 0)})
+                except Exception as e:
+                    _log("回包失败: %r" % (e,))
+                    with LOCK:
+                        STATE.update({"running": False, "done": True, "error": "%r" % (e,)})
+            threading.Thread(target=_rp, daemon=True).start()
+            self._send(200, json.dumps({"ok": True, "out": out_apk}, ensure_ascii=False)); return
+
         if self.path.startswith("/api/apk"):
             with LOCK:
                 if STATE["running"]:
@@ -9397,9 +10206,10 @@ class Handler(BaseHTTPRequestHandler):
             do_audio = bool(cfg.get("audio", True))
             do_decode = bool(cfg.get("decode", True))
             do_generic = bool(cfg.get("generic", True))
+            do_web = bool(cfg.get("web", True))
             kinds = _kinds(cfg)
             do_mesh = bool(cfg.get("mesh", False))
-            if not (do_tex or do_sprite or do_audio or do_generic or do_mesh
+            if not (do_tex or do_sprite or do_audio or do_generic or do_mesh or do_web
                     or any(kinds.values())):
                 self._send(200, json.dumps({"ok": False, "msg": "至少勾选一项要提取的内容"})); return
             _record_history(tname, apk, False)
@@ -9412,7 +10222,8 @@ class Handler(BaseHTTPRequestHandler):
             PAUSE_EVT.set()
             threading.Thread(target=_safe_worker,
                              args=(_apk_worker, apks, out, do_tex, do_sprite, do_audio, do_decode, do_generic),
-                             kwargs=dict(kinds, do_mesh=do_mesh, do_merge=bool(cfg.get("merge", False))), daemon=True).start()
+                             kwargs=dict(kinds, do_mesh=do_mesh, do_web=do_web,
+                                         do_merge=bool(cfg.get("merge", False))), daemon=True).start()
             self._send(200, json.dumps({"ok": True, "out_dir": out}, ensure_ascii=False)); return
 
         if not self.path.startswith("/api/run"):

@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.27-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Version](https://img.shields.io/badge/version-1.2.0--beta.44-orange) ![Arch](https://img.shields.io/badge/arm64--v8-only-blue)
 
 ![Overview](docs/screenshots/00-overview.png)
 
@@ -14,7 +14,7 @@
 
 **Download the APK, install it, pick a package, get your assets. No PC, no environment to configure.**
 
-`UnityAssetStudio-1.2.0-beta.27.apk` — 67.99 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
+`UnityAssetStudio-1.2.0-beta.44.apk` — 68.03 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
 First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
@@ -25,7 +25,7 @@ The desktop tools (AssetStudio, UABE) are fine — they just want the game packa
 So the interpreter ships with the app:
 
 ```
-┌─ APK · 67 MB · arm64-v8a ──────────────────────────────┐
+┌─ APK · 68 MB · arm64-v8a ──────────────────────────────┐
 │  WebView UI                6 tabs · 中文 / English      │
 │  assets/runtime.zip  →  files/pyroot                   │
 │      CPython 3.14 · Pillow 13.0 · UnityPy 1.25.4       │
@@ -47,7 +47,7 @@ This began as a Python script that ran inside Termux: `pkg install clang`, compi
 
 The decoder core got rewritten in C, vgmstream went behind a thread pool, and the same job dropped to 618 s. Still Termux in the background — `SIGSTOP`ped every ten seconds by the freezer, and a fresh `ModuleNotFoundError` every time a dependency moved.
 
-So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 67 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
+So the dependencies moved into the APK. CPython, Pillow, UnityPy, ffmpeg, vgmstream and the C decoder now ship as 68 MB of app. Embedding the interpreter the documented way — `Py_Initialize` inside the app process — crashed on device three times before it was clear that route was dead. `exec`-ing the interpreter binary out of the read-only install directory worked on the first try.
 
 Same game: 30 min → 618 s → 93 s on the skip path → 444 s writing 814 MB. It isn't a script anymore.
 
@@ -129,6 +129,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | **Materials / shaders / clips** | `Material` and `AnimationClip` → TypeTree JSON (arrays over 300 entries collapse to `{_len, _head}` so a 5000-curve clip doesn't write a 40 MB file); `Shader` → the script body as `.shader` when it is text, `.dxbc` when it is DXBC, `.bin` otherwise |
 | **Text & fonts** | `TextAsset` → `文本/` (extension picked from content: json / xml / csv / txt / png / bytes), `Font` → `字体/` as real `.ttf` / `.otf` |
 | **Bundle containers** | Picking a `.xapk` / `.apks` / `.aab` unpacks its inner `base.apk`, `split_*.apk` and `.obb` and scans them together; OBB contents included |
+| **H5 / Capacitor packs** | Extracts `js/json/html/css` from WebView wrapper games (Capacitor / Cordova / plain H5) and writes a `_数值候选.txt` candidate list — money/price keys on top, same-name files split by directory. Edit a value, write it back into the original package and re-sign in pure Python with the v2 scheme: xapk in → xapk out, every split signed with the same key, `.so` / `resources.arsc` aligned; the original APK is never touched |
 | **Texture decoding** | ETC / ETC2 / ASTC / PVRTC / BC / ATC / Crunch in native C, 90–150× faster than pure Python |
 | **Container formats** | PKM / PVR / KTX2 (Basis UASTC) |
 | **Audio** | AudioClips dumped as-is; FSB5 containers decoded to WAV through vgmstream |
@@ -140,7 +141,7 @@ Two caveats, stated plainly: these are x86 numbers, an ARM phone will be slower;
 | **Sprite sheet → video** | FFmpeg compositing, optional audio track |
 | **Asset browser** | Pinch-zoom lightbox, audio player, type filters, filename search |
 | **Resumable runs** | Interrupted? Existing outputs are skipped by name without decoding, so a re-run takes seconds |
-| **Self-check** | 54 checks in six layers L0–L5: L0 runtime (interpreter, Pillow round-trip, UnityPy, native texture decoder — a real BC1 block compared pixel by pixel, because the library's return code carries no error signal — dlopen of the three big libs, ffmpeg run and real encode, vgmstream CLI plus an embedded CRI ADX decoded to WAV, output dir, startup time); L1 container and engine detection with negative cases; L2 export (components, materials, shaders, GLB structure, export receipt, space preflight, library MIME, texture linking, artifact integrity, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts); L3 stream data (`.resS` registration, merged vertex-table alignment — merged export is gone from the UI and this check only guards `_scene_glb()` against rot, texture full chain mock→PNG→GLB, a hand-built UnityFS v6 fixture for external stream data, a real 4×4 BC1 block decoded through `texture2ddecoder`, texture hard-gate positive and negative cases, fallback injection when archspec is missing); L4 frontend and shell (i18n coverage, library category rules, path-traversal guard); L5 concurrency and cleanup (save pool reporting no false failures, 7 HTTP routes, 4-thread concurrent API, resume). Each check gets its own temp dir and cleans up; SKIPs are counted separately with a reason. 54 checks, PASS=51 / SKIP=3 / FAIL=0 on a real arm64 device in 4.2 s (the three SKIPs are x86-only native paths that a phone never reaches); baseline on x86 is PASS=45 / SKIP=6; progress is `k/N`, and the report lands in `Download/UnityAssetStudio-selfcheck.txt` and `.json` with expected/actual/error-type/stack per check, copyable in one tap |
+| **Self-check** | 61 checks in six layers L0–L5: L0 runtime (interpreter, Pillow round-trip, UnityPy, native texture decoder — a real BC1 block compared pixel by pixel, because the library's return code carries no error signal — dlopen of the three big libs, ffmpeg run and real encode, vgmstream CLI plus an embedded CRI ADX decoded to WAV, output dir, startup time); L1 container and engine detection with negative cases; L2 export (components, materials, shaders, GLB structure, export receipt, space preflight, library MIME, texture linking, artifact integrity, texture downscale for phone preview, log folding, a static audit that every `%`-format has matching argument counts); L3 stream data (`.resS` registration, merged vertex-table alignment — merged export is gone from the UI and this check only guards `_scene_glb()` against rot, texture full chain mock→PNG→GLB, a hand-built UnityFS v6 fixture for external stream data, a real 4×4 BC1 block decoded through `texture2ddecoder`, texture hard-gate positive and negative cases, fallback injection when archspec is missing); L4 frontend and shell (i18n coverage, library category rules, path-traversal guard); L5 concurrency and cleanup (save pool reporting no false failures, 7 HTTP routes, 4-thread concurrent API, resume). Each check gets its own temp dir and cleans up; SKIPs are counted separately with a reason. 61 checks — PASS=55 / SKIP=0 / FAIL=0 on a real arm64 device (iQOO Neo11) in 5.4 s with beta.36; baseline on x86 is PASS=52 / SKIP=6 (the six are x86-only native paths — texdec / dlopen / vgmstream — and all pass on device); progress is `k/N`, and the report lands in `Download/UnityAssetStudio-selfcheck.txt` and `.json` with expected/actual/error-type/stack per check, copyable in one tap |
 
 ## Screenshots
 
@@ -186,7 +187,7 @@ To add a row: open the self-check panel (bottom-right `Self-check`), copy the su
 3. Check progress in the log pane: it follows the tail only while you're at the bottom, so scrolling back to read something actually works. **Copy log** grabs the whole thing.
 4. Browse results in **素材库**, or find them in your file manager.
 
-If something's wrong, the bottom-right **自检** button runs the 54-check report (PASS 51 / SKIP 3 on a real device) and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
+If something's wrong, the bottom-right **自检** button runs the 58-check report (PASS 51 / SKIP 3 was measured on a real device at the 54-check point) and saves it to `Download/UnityAssetStudio-selfcheck.txt` — that's the first thing to read, and the first thing to attach to a bug report.
 
 ## Termux mode (optional)
 
@@ -210,7 +211,7 @@ Versions are semantic, not a build counter. `1.2.3` means: major = incompatible 
 | Channel | Looks like | versionCode | Where |
 |---|---|---|---|
 | **Stable** | `1.1.0` | `10100999` | the release marked *Latest* |
-| **Beta** | `1.2.0-beta.27` | `10200027` | releases marked *Pre-release* |
+| **Beta** | `1.2.0-beta.44` | `10200044` | releases marked *Pre-release* |
 | Alpha | internal only | — | drafts, not published |
 
 `versionCode` is derived from `versionName` by `build.sh`, so nobody can hand-maintain a counter that drifts:
