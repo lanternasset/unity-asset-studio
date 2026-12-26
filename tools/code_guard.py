@@ -447,6 +447,9 @@ def scan_selfcheck(path):
         "_lib_classify(\"\", \"a.bin\") == \"other\"": ".bin 只进 other, 不许混进音频页",
         "素材导出": "整类/选中导出: 相对结构 + 字节一致 + 重名不覆盖 + 根目录拒收",
         "_export_dest_ok(\"/\") is None": "根目录必须拒收(不然几十个文件糊满 /sdcard)",
+        # beta.46 补: 真机截图里素材库只剩一个页签, 用户以为功能被删了。
+        "页签宽度": "flex:0 0 auto 的按钮必须显式 width:auto(全局 button 是 100%, 否则一屏只剩一个)",
+        "width:100%": "页签宽度这项要能说出病因(全局 button{width:100%})",
     }
     missing = [k for k in must if k not in text]
     if missing:

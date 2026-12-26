@@ -79,7 +79,9 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .lib-proj .p-act{display:flex;gap:8px;margin-top:10px}
 .lib-proj .p-act button{margin-top:0;flex:1;padding:10px;font-size:13px}
 .lib-cats{display:flex;gap:8px;margin:12px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
-.lib-cats button{flex:0 0 auto;min-width:64px;margin-top:0;padding:10px 10px;font-size:13px;background:var(--card);border:1px solid var(--line);color:var(--sub);border-radius:10px}
+/* width:auto 必须写: 全局 button 是 width:100%, flex-basis:auto 会把它当 basis 用,
+   九个页签各占满一屏, 只剩第一个可见(beta.45 真机事故: 素材库只看到"图片", 其余要横划)。 */
+.lib-cats button{flex:0 0 auto;width:auto;min-width:64px;margin-top:0;padding:10px 10px;font-size:13px;background:var(--card);border:1px solid var(--line);color:var(--sub);border-radius:10px}
 .lib-cats button.on{background:var(--acc);color:#08130f;border-color:var(--acc)}
 /* 导出/选择操作条: 分类页顶部一行, 不占屏幕 */
 .lib-ops{display:flex;gap:8px;margin:0 0 6px;flex-wrap:wrap}
@@ -608,7 +610,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.45';
+var APP_VER = '1.2.0-beta.46';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}

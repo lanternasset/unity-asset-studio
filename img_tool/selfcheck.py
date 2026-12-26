@@ -122,7 +122,7 @@ PLAN = [
     ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
     ("兜底注入", 0.12), ("XAPK 容器展开", 0.15), ("Mod 探针", 0.30),
     ("扫描白名单", 0.08), ("多分包探针", 0.12), ("容器回包", 0.40), ("数值定位", 0.12), ("网页资源导出", 0.15),
-    ("素材库全覆盖", 0.10), ("素材导出", 0.15),
+    ("素材库全覆盖", 0.10), ("素材导出", 0.15), ("页签宽度", 0.03),
 ]
 
 _T_START = time.time()
@@ -143,7 +143,7 @@ NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
     "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
     "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
     "XAPK 容器展开", "Mod 探针", "扫描白名单", "多分包探针", "容器回包", "数值定位", "网页资源导出",
-    "素材库全覆盖", "素材导出",
+    "素材库全覆盖", "素材导出", "页签宽度",
 }
 
 
@@ -1221,6 +1221,45 @@ if _BACKEND:
             say("FAIL", "i18n 覆盖", str(e))
         except Exception as e:
             say("FAIL", "i18n 覆盖", repr(e)[:200])
+
+    if IS_FULL:
+        # 9.10b 页签宽度: beta.45 真机事故 —— 素材库九个页签只看得见"图片 1302",
+        # 用户以为功能没了。原因不是渲染, 是 CSS: 全局 button{width:100%},
+        # 页签容器又写了 flex:0 0 auto(=basis 取 width), 每个页签占满一屏, 横划才见下一个。
+        # 这条扫全表所有 "button{...flex:0 0 auto|flex:none...}" 规则, 必须显式写 width:auto。
+        try:
+            _root10b = os.path.dirname(os.path.abspath(__file__))
+            _src10b = ""
+            for _c10b in (os.path.join(_root10b, "www", "index.html"),
+                          os.path.join(_root10b, "index.html"),
+                          os.path.join(_root10b, "assets", "www", "index.html")):
+                if os.path.isfile(_c10b):
+                    with open(_c10b, encoding="utf-8") as _f:
+                        _src10b = _f.read()
+                    break
+            if not _src10b:
+                raise AssertionError("找不到 index.html（自检包内没有前端资源）")
+            _bad10b, _n10b = [], 0
+            for _ln in _src10b.split("\n"):
+                _t = _ln.strip()
+                if "button" not in _t or "{" not in _t or ":root" in _t:
+                    continue
+                _body = _t[_t.find("{"):]
+                # 只管"自适应宽度"的按钮: flex:0 0 auto / flex:none。
+                # flex:1 是故意均分(项目卡片里 打开/移除 并排), 不算。
+                if ("flex:0 0 auto" not in _body) and ("flex:none" not in _body):
+                    continue
+                _n10b += 1
+                if "width:auto" not in _body:
+                    _bad10b.append(_t[:80])
+            assert _n10b >= 5, "只扫到 %d 条自适应按钮规则, 前端结构可能变了" % _n10b
+            assert not _bad10b, ("%d 条自适应按钮规则漏了 width:auto（会被全局 button{width:100%%} 撑满一屏）: %s"
+                                 % (len(_bad10b), _bad10b[:2]))
+            say("PASS", "页签宽度", "%d 条 flex:0 0 auto / flex:none 按钮规则都显式 width:auto" % _n10b)
+        except AssertionError as e:
+            say("FAIL", "页签宽度", str(e))
+        except Exception as e:
+            say("FAIL", "页签宽度", repr(e)[:200])
 
     if IS_FULL:
         # 9.11 流数据兜底: data.unity3d 这类容器里内嵌 .resS, UnityPy 官方的

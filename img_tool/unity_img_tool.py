@@ -22,7 +22,7 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.45"
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.46"
 
 # 公共存储根。产物不再默认往这里堆: MediaStore 索引它, 解一张图相册里就多一张。
 PUBLIC_ROOT = (os.environ.get("UAL_PUBLIC") or "/storage/emulated/0").rstrip("/") or "/"

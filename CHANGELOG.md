@@ -4,6 +4,19 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.46] - 2026-12-26
+
+hotfix：beta.45 真机截图里，素材库进去只剩一个「图片 1302」页签，用户以为其余分类被删了。
+
+### Fixed
+- **素材库九个页签只看得见第一个**：全局 `button{width:100%}` 遇上页签容器的 `flex:0 0 auto`
+  （flex-basis:auto 会取 width 当基准），每个页签被撑成满屏宽，横向滚动里只露出当前选中的那个。
+  给 `.lib-cats button` 补 `width:auto`。同一个坑，`.lib-ops` / `.tv-top` / `.exp-chips` 当初都写了
+  `width:auto`，唯独页签这一条漏了。
+- 自检 63 → **64 项**：新增「页签宽度」扫全表所有 `button{...flex:0 0 auto|flex:none...}` 规则，
+  必须显式 `width:auto`；已用负例验证（把 `width:auto` 注掉，这一项立刻红并指名那条规则）。
+  门禁 `must` 同步钉住。
+
 ## [1.2.0-beta.45] - 2026-12-26
 
 主线：**产物搬进 App 专属目录（系统相册彻底看不到）、素材库九类全覆盖、可按勾选或整类导出到自选目录**。
