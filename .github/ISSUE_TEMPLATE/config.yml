@@ -1,6 +1,11 @@
 # 强制走模板：空白 issue 里既没有版本也没有日志，回报成本反而更高
 blank_issues_enabled: false
+# 报到模板要能被找到: 默认只显示 bug 模板时, 没人会想到"成功了也能开 issue"
 contact_links:
+  - name: It works — 跑通了，报个到（两个空，不用日志）
+    url: https://github.com/lanternasset/unity-asset-studio/issues/new?template=it_works.yml
+    about: 成功也是一种信息：说一句游戏名和出了什么，后面来的人就知道这工具在别人机器上是真能跑的。
+
   - name: Compatibility table / 兼容矩阵
     url: https://github.com/lanternasset/unity-asset-studio#compatibility
     about: 机型能不能跑，先看这张表；表里没有就开 issue 报两个数字。

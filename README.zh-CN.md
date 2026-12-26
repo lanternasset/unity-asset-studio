@@ -16,6 +16,8 @@
 
 `UnityAssetStudio-1.2.0-beta.46.apk` —— 68.04 MB，arm64-v8a，Android 7.0+ —— 在 [Releases](https://github.com/lanternasset/unity-asset-studio/releases) 下载。
 
+跑通了的话，[来留一句](https://github.com/lanternasset/unity-asset-studio/issues/new?template=it_works.yml)：游戏名 + 出了什么，两个空，不用日志。后面的人靠这些记录判断这东西在自己机器上值不值得装。
+
 首次启动会把自带的 8.3 MB 运行时解到 App 存储里（手机上 10~30 秒，自带进度遮罩）；之后每次启动后端起 HTTP 只要几百毫秒——x86 上实测 273 ms，见 [启动速度](#启动速度)。不用 Termux、不用 pip、不用 clang、不用 root。
 
 ## 为什么要把整个运行时塞进 APK

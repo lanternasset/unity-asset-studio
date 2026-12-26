@@ -16,6 +16,8 @@
 
 `UnityAssetStudio-1.2.0-beta.46.apk` — 68.04 MB, arm64-v8a, Android 7.0+ — from [Releases](https://github.com/lanternasset/unity-asset-studio/releases).
 
+If it worked, [say so in one line](https://github.com/lanternasset/unity-asset-studio/issues/new?template=it_works.yml): the game and what came out. Two fields, no logs. That is how the next person decides whether this is worth installing on their phone.
+
 First launch unpacks an 8.3 MB runtime to app storage (10–30 s on a phone, with its own progress overlay); after that the backend reaches HTTP in a few hundred ms — 273 ms on x86, see [Startup](#startup). No Termux, no pip, no clang, no root.
 
 ## Why a whole runtime in an APK

@@ -1,0 +1,48 @@
+name: It works / 跑通了报个到
+description: It actually extracted something. Two fields, no logs needed.
+title: "[Works] "
+labels: ["works"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this tool pulled real files out of a real game on your phone, that is worth one line.
+        No log, no screenshots, no version number required — two fields and you are done.
+
+        这条 issue 只有一个用途：让后面来的人看见「这工具在别人手机上是真跑通的」。
+        不用贴日志，不用截图，两个空填完就能提交。
+
+  - type: input
+    id: game
+    attributes:
+      label: Game / 哪个游戏
+      description: Whatever it says on the icon. A bundle ID also works.
+      placeholder: "清洁工传说 / com.example.game"
+    validations:
+      required: true
+
+  - type: input
+    id: result
+    attributes:
+      label: What came out / 出了什么
+      description: Rough numbers are fine — "1302 textures, 1249 audio" beats "it works".
+      placeholder: "1.2k textures + 3.7k sprites + 1.2k audio, GLB models empty"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Phone (optional) / 机型（可选）
+      placeholder: "iQOO Neo11, Android 15"
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else (optional) / 还想说点什么（可选）
+      description: What surprised you, what you had to work around, what you wish existed.
+      placeholder: "字体抽不出来，但贴图和音频都没问题。"
+    validations:
+      required: false
