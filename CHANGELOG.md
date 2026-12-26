@@ -4,6 +4,34 @@ All notable changes are documented here.
 
 **1.0.0 is the first release of the single-APK line** — the interpreter and the decoders now live inside the app. Everything under 0.9.x is the same backend during its Termux era, kept for history.
 
+## [1.2.0-beta.45] - 2026-12-26
+
+主线：**产物搬进 App 专属目录（系统相册彻底看不到）、素材库九类全覆盖、可按勾选或整类导出到自选目录**。
+以前解一张图相册就多一张，而且网页/文本/字体/认不出的产物导出成功了却在素材库里看不见、也拿不出来。
+
+### Changed
+- **输出根改为 `Android/data/com.unityimg.tool/files/out/<任务名>/`**：这个位置不在 MediaProvider 索引区，
+  解多少张图相册都不会多一张。启动与登记项目时各写一次 `.nomedia` 兜底（只对 App 自己建的目录写，
+  不碰用户手动登记的外部目录）。老项目留在 `/storage/emulated/0/<任务名>/` 的仍能打开、能导出。
+- 白名单从单根改成多根（专属目录 + 公共存储），路径穿越防护改由 `_under_roots()` 统一判定，不再放行任意 sdcard 路径。
+
+### Added
+- **素材库九类全覆盖**：图片 / 精灵图 / 音频 / 视频 / 模型 / **网页 / 文本 / 字体 / 其他**。
+  以前 `_lib_classify` 只认五种，其余整类返回 None 被扫描直接丢掉——组件/材质/着色器/动画归文本，
+  `js/json/html/css` 归网页，`ttf/otf/woff2` 归字体，认不出的落「其他」，不再有任何产物从素材库里消失。
+- **导出**：勾选单个文件导出，或按当前分类整类导出；落点由系统选目录器选（SAF），保持相对目录结构，
+  重名自动改名成 `文件名__父目录名` 不覆盖；根目录 / 系统目录 / 深度不足的路径一律拒收。
+- **文本预览**：`.txt/.json/.js/.xml/.shader/...` 点开直接看前 64 KB（依次试 utf-8 / utf-8-sig / gb18030 / latin-1，
+  控制字符超阈值判二进制不硬解），带一键复制。
+- 导出后可触发媒体扫描，让导出到相册目录的文件立刻出现在系统相册里。
+- 自检 61 → **63 项**（素材库全覆盖 13 组分类断言 + 扫描不丢文件；素材导出：字节一致、相对结构、重名不覆盖、根目录拒收）；
+  门禁 `must` 同步钉住这四项，防止「PLAN 留名、实现被删」。
+
+### Fixed
+- 产物落在 sdcard 根下导致相册被解包图淹掉——这是本次主线要解决的问题本身。
+- 认不出的文件在素材库里整类消失（导出成功但界面里找不到），现在统一落「其他」。
+- 两处静默 `except` 补日志（白名单根比对失败、导出后取大小失败），不再无声跳过。
+
 ## [1.2.0-beta.44] - 2026-12-23
 
 主线：**WebView 套壳游戏（Capacitor / Cordova / 纯 H5）的网页资源提取 → 改数值 → 写回原包 → v2 重签**，

@@ -22,16 +22,33 @@ from PIL import Image
 _PIL_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
 # ===================== 配置区(后续更新改这里) =====================
-VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.44"
-def _pick_root(preferred="/storage/emulated/0"):
-    """输出根目录: UAL_ROOT > 公共存储 > ~/storage/shared > ~/out
-    没做 termux-setup-storage 或换了设备时, 不至于启动就 PermissionError。"""
+VERSION = os.environ.get("UAL_VER") or "1.2.0-beta.45"
+
+# 公共存储根。产物不再默认往这里堆: MediaStore 索引它, 解一张图相册里就多一张。
+PUBLIC_ROOT = (os.environ.get("UAL_PUBLIC") or "/storage/emulated/0").rstrip("/") or "/"
+
+def _priv_root():
+    """App 专属外部目录 Android/data/<pkg>/files/out。
+    MediaProvider 从不索引 Android/data, 相册永远看不到那里的文件; 要拿出去用
+    素材库的「导出」拷到相册/下载, 或者直接分享。"""
+    env = (os.environ.get("UAL_PRIV") or "").strip()
+    if env:
+        return env.rstrip("/")
+    pkg = (os.environ.get("UAL_PKG") or "").strip()
+    if pkg:
+        return os.path.join(PUBLIC_ROOT, "Android", "data", pkg, "files", "out")
+    return ""
+
+def _pick_root():
+    """输出根目录: UAL_ROOT > App 专属目录 > 公共存储 > ~/storage/shared > ~/out
+    专属目录排第一是为了相册干净; 没做 termux-setup-storage 或换了设备时,
+    后面的候选不至于启动就 PermissionError。"""
     env = os.environ.get("UAL_ROOT", "").strip()
     if env:
         return env.rstrip("/") or "/"
-    cands = [preferred,
-             os.path.join(os.path.expanduser("~"), "storage", "shared"),
-             os.path.join(os.path.expanduser("~"), "out")]
+    cands = [p for p in (_priv_root(), PUBLIC_ROOT,
+                         os.path.join(os.path.expanduser("~"), "storage", "shared"),
+                         os.path.join(os.path.expanduser("~"), "out")) if p]
     for p in cands:
         try:
             os.makedirs(p, exist_ok=True)
@@ -39,7 +56,7 @@ def _pick_root(preferred="/storage/emulated/0"):
                 return p
         except Exception:
             pass
-    return preferred
+    return cands[0] if cands else "/"
 
 ROOT_OUT = _pick_root()                    # 任务输出根目录, 任务名作为子目录
 DEFAULT_SRC = os.path.join(ROOT_OUT, "解析")  # 默认资源目录(界面可改)
@@ -81,13 +98,28 @@ VIDEO_IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
 # ---- 素材库(管理器)配置 ----
 PROJECTS_FILE = os.path.join(os.path.expanduser("~"), ".unity_projects.json")
-SAFE_ROOT = ROOT_OUT.rstrip("/") + "/"
+# 白名单根: 产物根(App 专属目录) + 公共存储。两个都要放行 —— 产物搬进专属目录后,
+# 用户以前登记在 /storage/emulated/0/<任务名> 的项目还得能打开、能导出。
+SAFE_ROOTS = [ROOT_OUT.rstrip("/") or "/", PUBLIC_ROOT]
+SAFE_ROOT = ROOT_OUT.rstrip("/") + "/"      # 兼容旧引用, 判定一律走 _under_roots()
+# 分类键, 顺序即界面上的页签顺序。/api/projects 的 counts 也按这个建, 别再手写一遍。
+LIB_CAT_KEYS = ("image", "sprite", "audio", "video", "model",
+                "web", "text", "font", "other")
 LIB_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 LIB_AUD_EXT = (".ogg", ".wav", ".mp3", ".m4a", ".aac", ".flac", ".opus", ".fsb")
 # 注意: 不要把 ".bin" 塞进来。纹理解不出时原样归档的 FlowMap/Shoreline 动辄 48~64MB,
 # 一旦算音频就会被素材库音频页整屏刷成"不可播", 把真正的 wav 全挤下去。
 LIB_VID_EXT = (".mp4", ".webm", ".m4v", ".mov")
 LIB_MODEL_EXT = (".glb", ".gltf", ".obj", ".fbx")
+# 以下是 beta.45 补的: 以前这些类型 _lib_classify 一律返回 None, 等于在素材库里消失,
+# 网页资源导出(H5 改数值)和文本/字体/组件产物全都看不见, 只能在文件管理器里翻。
+LIB_WEB_EXT = (".js", ".mjs", ".cjs", ".json", ".html", ".htm", ".css", ".map",
+               ".webmanifest", ".ts")
+LIB_TEXT_EXT = (".txt", ".xml", ".csv", ".tsv", ".yaml", ".yml", ".ini", ".cfg",
+                ".md", ".log", ".fab", ".bytes", ".shader", ".anim", ".mat",
+                ".asset", ".prefab")
+LIB_FONT_EXT = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
+LIB_TEXT_CATS = ("web", "text")            # 这两类走 /api/text 预览正文
 LIB_MIME = {
     ".glb": "model/gltf-binary",
     ".gltf": "model/gltf+json",
@@ -97,6 +129,14 @@ LIB_MIME = {
     ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac",
     ".opus": "audio/ogg", ".mp4": "video/mp4", ".webm": "video/webm",
     ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".map": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8", ".xml": "text/xml; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+    ".ttf": "font/ttf", ".otf": "font/otf", ".ttc": "font/collection",
+    ".woff": "font/woff", ".woff2": "font/woff2",
 }
 
 # ---- APK 直解配置 ----
@@ -375,11 +415,31 @@ def _save_projects(lst):
         pass
 
 
+def _ensure_nomedia(d):
+    """在产物目录里放一个 .nomedia, 让 MediaProvider 跳过整棵子树。
+    输出根默认已经在 Android/data 下(本来就不索引), 这是给 UAL_ROOT 指到公共存储
+    的老用户/自定义路径兜底的 —— 不写这个, 解一张图相册就多一张。"""
+    try:
+        if not d or not os.path.isdir(d):
+            return False
+        f = os.path.join(d, ".nomedia")
+        if os.path.exists(f):
+            return True
+        with open(f, "wb"):
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def _register_project(path, name="", added="auto"):
     """登记产物目录到素材库; 目录不存在或已登记则跳过。不删除任何文件。"""
     path = os.path.abspath((path or "").strip())
     if not path or not os.path.isdir(path):
         return
+    # 只给自家产物目录塞 .nomedia; 用户手动登记的目录不要动, 那是他的地盘
+    if _under_roots(path, [ROOT_OUT]):
+        _ensure_nomedia(path)
     lst = _load_projects()
     for p in lst:
         if os.path.abspath(p.get("path", "")) == path:
@@ -391,16 +451,26 @@ def _register_project(path, name="", added="auto"):
 
 
 def _lib_classify(rel_dir, fname):
-    """按一级子目录名优先归类, 扩展名兜底。返回 image/sprite/audio/video/None。"""
-    low_dir = rel_dir.lower()
+    """归类: 一级子目录名优先, 扩展名兜底, 认不出的落 other。
+    返回 image/sprite/audio/video/model/web/text/font/other —— 不再返回 None:
+    以前返回 None 的文件在素材库里彻底消失, 网页(js/json)、文本、字体、组件
+    导出成功了却看不到, 等于白导。"""
+    low_dir = (rel_dir or "").lower()
     if "sprite" in low_dir or "精灵" in rel_dir:
         return "sprite"
     if "音频" in rel_dir or "audio" in low_dir:
         return "audio"
     if "视频" in rel_dir or "video" in low_dir:
         return "video"
-    if "模型" in rel_dir or "model" in low_dir:
+    if "模型" in rel_dir or "model" in low_dir or "mesh" in low_dir:
         return "model"
+    if "网页" in rel_dir or "web" in low_dir or "h5" in low_dir:
+        return "web"
+    if "字体" in rel_dir or "font" in low_dir:
+        return "font"
+    if ("文本" in rel_dir or "text" in low_dir or "组件" in rel_dir
+            or "材质" in rel_dir or "着色器" in rel_dir or "动画" in rel_dir):
+        return "text"
     ext = os.path.splitext(fname)[1].lower()
     if ext in LIB_AUD_EXT:
         return "audio"
@@ -410,11 +480,18 @@ def _lib_classify(rel_dir, fname):
         return "model"
     if ext in LIB_IMG_EXT:
         return "image"
-    return None
+    if ext in LIB_FONT_EXT:
+        return "font"
+    if ext in LIB_WEB_EXT:
+        return "web"
+    if ext in LIB_TEXT_EXT:
+        return "text"
+    return "other"
 
 
 def _scan_project_files(path):
-    """遍历项目目录, 返回 [{name,path,size,cat,rel}], 跳过隐藏文件与隐藏目录。"""
+    """遍历项目目录, 返回 [{name,path,size,cat,rel}], 跳过隐藏文件与隐藏目录。
+    分类认不出的也算 other, 不再丢 —— 素材库要能列出"这个包到底解出了什么"。"""
     items = []
     for root, dirs, names in os.walk(path):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
@@ -423,8 +500,6 @@ def _scan_project_files(path):
             if n.startswith("."):
                 continue
             cat = _lib_classify(rel, n)
-            if not cat:
-                continue
             full = os.path.join(root, n)
             try:
                 size = os.path.getsize(full)
@@ -436,32 +511,133 @@ def _scan_project_files(path):
     return items
 
 
+def _under_roots(p, roots=None):
+    """p 的 realpath 是否落在任一白名单根下; 防路径穿越与符号链接逃逸。"""
+    if not p:
+        return False
+    rp = os.path.realpath(p)
+    for r in (roots or SAFE_ROOTS):
+        r = (r or "").rstrip("/") or "/"
+        try:
+            root = os.path.realpath(r)
+            if os.path.commonpath([root, rp]) == root:
+                return True
+        except (OSError, ValueError) as e:
+            _log("白名单根比对失败 %r: %r" % (r, e))
+            continue
+    return False
+
+
 def _safe_lib_path(p):
-    """限制文件接口只能读公共存储根下, 防路径穿越与符号链接逃逸。"""
+    """限制文件接口只能读白名单根下, 防路径穿越与符号链接逃逸。"""
     p = os.path.abspath((p or "").strip())
-    if not os.path.isfile(p):
-        return None
-    try:
-        root = os.path.realpath(SAFE_ROOT.rstrip("/") or "/")
-        if os.path.commonpath([root, os.path.realpath(p)]) != root:
-            return None
-    except (OSError, ValueError):
+    if not os.path.isfile(p) or not _under_roots(p):
         return None
     return p
 
 
 def _safe_lib_dir(p):
-    """限制目录接口只能落在公共存储根下; realpath 后再比, 防符号链接逃逸。"""
+    """限制目录接口只能落在白名单根下; realpath 后再比, 防符号链接逃逸。"""
     p = os.path.abspath((p or "").strip())
-    if not os.path.isdir(p):
-        return None
-    try:
-        root = os.path.realpath(SAFE_ROOT.rstrip("/") or "/")
-        if os.path.commonpath([root, os.path.realpath(p)]) != root:
-            return None
-    except (OSError, ValueError):
+    if not os.path.isdir(p) or not _under_roots(p):
         return None
     return p
+
+
+# ===================== 素材库: 文本预览 / 导出 =====================
+
+TEXT_PREVIEW_MAX = 65536        # 预览只读前 64KB: 几 MB 的 js 全塞进 WebView 会卡死
+
+
+def _read_text_head(path, maxb=TEXT_PREVIEW_MAX):
+    """读文件头部当文本返回。解不了或二进制率高就报不可预览, 不猜编码乱码一通。"""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        raw = f.read(maxb)
+    truncated = size > len(raw)
+    text, enc = None, ""
+    for e in ("utf-8", "utf-8-sig", "gb18030", "latin-1"):
+        try:
+            text = raw.decode(e)
+            enc = e
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    if text is None:
+        return {"ok": False, "msg": "二进制文件, 不能按文本预览", "size": size}
+    # 控制字符占比过高 = 其实是二进制(贴图/音频被改了后缀那种)
+    ctrl = sum(1 for ch in text[:4096] if ord(ch) < 9 or 13 < ord(ch) < 32)
+    if ctrl > 64:
+        return {"ok": False, "msg": "二进制文件, 不能按文本预览", "size": size}
+    return {"ok": True, "text": text, "size": size, "truncated": truncated,
+            "enc": enc, "max": maxb}
+
+
+# 导出目标黑名单: 这些都是"根", 几十上百个文件直接糊上去会把用户存储搞乱。
+EXPORT_DENY = ("/", "/sdcard", "/storage", "/storage/emulated", "/system", "/data",
+               "/proc", "/sys", "/vendor", "/apex", "/product")
+
+
+def _export_dest_ok(dest):
+    """导出目标必须是自己独享的子目录, 且父目录已存在可写。"""
+    d = os.path.abspath((dest or "").strip())
+    if not d or d in EXPORT_DENY or d == PUBLIC_ROOT.rstrip("/"):
+        return None
+    if d.count(os.sep) < 3:          # /a/b 这种深度基本都是根, 不接
+        return None
+    parent = d
+    while parent and not os.path.exists(parent):
+        parent = os.path.dirname(parent)
+    if not parent or not os.path.isdir(parent) or not os.access(parent, os.W_OK):
+        return None
+    return d
+
+
+def _export_files(items, dest, move=False):
+    """把 [(源绝对路径, 目标内相对名)] 拷到 dest, 保持相对结构。
+    同名冲突时用上级目录名加前缀, 不让后一个静默覆盖前一个。"""
+    d = _export_dest_ok(dest)
+    if not d:
+        return {"ok": False, "msg": "目标目录不合法: 请填 /storage/emulated/0 下的子目录"}
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception as e:
+        return {"ok": False, "msg": "建目录失败: %r" % (e,)}
+    seen, done, nbytes, skipped = {}, 0, 0, []
+    for src, rel in items:
+        try:
+            if not os.path.isfile(src):
+                skipped.append(rel)
+                continue
+            rel = (rel or os.path.basename(src)).replace("\\", "/").lstrip("/")
+            rel = os.path.normpath(rel)
+            if rel.startswith(".."):
+                rel = os.path.basename(src)
+            if rel in seen:
+                parent = os.path.basename(os.path.dirname(src)) or "x"
+                base, ext = os.path.splitext(rel)
+                cand = base + "__" + parent + ext
+                i = 2
+                while cand in seen:
+                    cand = base + "__" + parent + "%d" % i + ext
+                    i += 1
+                rel = cand
+            seen[rel] = 1
+            out = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(out) or d, exist_ok=True)
+            if move:
+                shutil.move(src, out)
+            else:
+                shutil.copy2(src, out)
+            done += 1
+            try:
+                nbytes += os.path.getsize(out)
+            except OSError as e:
+                _log("导出后取大小失败 %s: %r" % (out, e))
+        except Exception:
+            skipped.append(rel)
+    return {"ok": True, "count": done, "bytes": nbytes, "dest": d,
+            "skipped": len(skipped)}
 
 
 def _apk_should_skip(low):
@@ -9770,15 +9946,31 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/projects":
             projects = []
             for p in _load_projects():
-                counts = {"image": 0, "sprite": 0, "audio": 0, "video": 0, "model": 0}
+                counts = {k: 0 for k in LIB_CAT_KEYS}
                 try:
                     for it in _scan_project_files(p.get("path", "")):
-                        counts[it["cat"]] += 1
+                        counts[it["cat"]] = counts.get(it["cat"], 0) + 1
                 except OSError:
                     pass
                 projects.append({**p, "counts": counts})
             self._send(200, json.dumps({"ok": True, "projects": projects},
                                         ensure_ascii=False))
+        elif parsed.path == "/api/text":
+            fp = _safe_lib_path(_q("path"))
+            if not fp:
+                self._send(200, json.dumps({"ok": False, "msg": "文件不存在或越界"}))
+                return
+            try:
+                maxb = int(_q("max") or TEXT_PREVIEW_MAX)
+            except ValueError:
+                maxb = TEXT_PREVIEW_MAX
+            maxb = max(1024, min(maxb, 262144))
+            try:
+                self._send(200, json.dumps(_read_text_head(fp, maxb),
+                                           ensure_ascii=False))
+            except Exception as e:
+                self._send(200, json.dumps({"ok": False, "msg": repr(e)[:120]},
+                                           ensure_ascii=False))
         elif parsed.path == "/api/media":
             d = _safe_lib_dir(_q("path"))
             if not d:
@@ -9946,6 +10138,38 @@ class Handler(BaseHTTPRequestHandler):
                     except BaseException as e:
                         out["msg"] = "删除失败: %r" % (e,)
             self._send(200, json.dumps(out)); return
+
+        if self.path.startswith("/api/export"):
+            cfg = self._read_cfg()
+            dest = str(cfg.get("dest") or "").strip()
+            move = bool(cfg.get("move"))
+            proj = str(cfg.get("dir") or "").strip()
+            cat = str(cfg.get("cat") or "").strip()
+            kw = str(cfg.get("q") or "").strip().lower()
+            items = []
+            if proj:
+                # 整类/整目录导出: 按项目根算相对路径, 导出去还保留「贴图/网页」这些结构
+                root = _safe_lib_dir(proj)
+                if not root:
+                    self._send(200, json.dumps({"ok": False, "msg": "项目目录不存在或越界"})); return
+                for it in _scan_project_files(root):
+                    if cat and it["cat"] != cat:
+                        continue
+                    if kw and kw not in it["name"].lower():
+                        continue
+                    items.append((it["path"], it["rel"]))
+            for one in (cfg.get("paths") or []):
+                fp = _safe_lib_path(str(one))
+                if not fp:
+                    continue
+                rel = os.path.basename(fp)
+                base = os.path.basename(os.path.dirname(fp))
+                items.append((fp, os.path.join(base, rel) if base else rel))
+            if not items:
+                self._send(200, json.dumps({"ok": False, "msg": "没有可导出的文件"})); return
+            res = _export_files(items, dest, move=move)
+            res["total"] = len(items)
+            self._send(200, json.dumps(res, ensure_ascii=False)); return
 
         if self.path.startswith("/api/pause"):
             with LOCK:
@@ -10270,6 +10494,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.makedirs(ROOT_OUT, exist_ok=True)
+    # 根目录放一个 .nomedia: 输出根被指到公共存储时(自定义 UAL_ROOT / 无专属目录),
+    # 整棵产物树对 MediaProvider 不可见, 相册里不会冒出解包图。
+    _ensure_nomedia(ROOT_OUT)
     # 段错误(原生解码库踩到畸形纹理)会让进程瞬间消失、日志戛然而止。
     # 打开 faulthandler 后崩溃时会把 C/Python 调用栈打进 stderr(即 unity_tool.log), 便于定位。
     try:

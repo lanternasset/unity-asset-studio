@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 1002;
     private static final int REQ_APK = 1003;
     private static final int REQ_DIR = 1004;     // 选目录: 解开的 xapk 就长这样
+    private static final int REQ_DIR_EXPORT = 1005;   // 选目录: 素材库导出的目标目录
+    private String pendingDirCb = "__expDest";
     private static final int REQ_TERMUX_PERM = 2001;
     private static final String TERMUX_PERM = "com.termux.permission.RUN_COMMAND";
 
@@ -169,11 +171,16 @@ public class MainActivity extends Activity {
 
     private File rtDir() { return new File(getFilesDir(), "pyroot"); }
 
-    /** 输出根：有「所有文件访问」就写公共存储，否则落到 App 专属外部目录（免任何权限）。 */
+    /**
+     * 输出根：固定写 App 专属外部目录 Android/data/<pkg>/files/out。
+     * 那里 MediaProvider 从不索引 —— 解一张图相册就多一张的问题是这么断的。
+     * 要拿到相册/电脑走素材库的「导出」，那条路径是用户显式点出来的。
+     * 有「所有文件访问」也照样写这里：相册干净比少点一次导出重要。
+     */
     private String outRoot() {
-        if (hasAllFiles()) return Environment.getExternalStorageDirectory().getAbsolutePath();
         File ext = getExternalFilesDir(null);
-        return (ext != null ? ext : new File(getFilesDir(), "out")).getAbsolutePath();
+        if (ext != null) return new File(ext, "out").getAbsolutePath();
+        return new File(getFilesDir(), "out").getAbsolutePath();
     }
 
     private boolean hasAllFiles() {
@@ -303,6 +310,7 @@ public class MainActivity extends Activity {
         env.put("UAL_LIBDIR", libDir);
         env.put("UAL_VER", verName());
         env.put("UAL_ROOT", outRoot());
+        env.put("UAL_PUBLIC", Environment.getExternalStorageDirectory().getAbsolutePath());
         env.put("UAL_PORT", String.valueOf(apiPort));
         env.put("UAL_BUILD", buildTag());
         env.put("UAL_DEVICE", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
@@ -365,6 +373,7 @@ public class MainActivity extends Activity {
             env.put("UAL_LIBDIR", libDir);
             env.put("UAL_VER", verName());
             env.put("UAL_ROOT", outRoot());
+        env.put("UAL_PUBLIC", Environment.getExternalStorageDirectory().getAbsolutePath());
             env.put("UAL_BUILD", buildTag());
             env.put("UAL_DEVICE", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
             env.put("UAL_ANDROID", android.os.Build.VERSION.RELEASE
@@ -697,6 +706,14 @@ public class MainActivity extends Activity {
                 String p = resolvePath(data.getData());
                 callback("onPickedAudio", p == null ? "null" : jsonStr(p));
             }
+        } else if (requestCode == REQ_DIR_EXPORT) {
+            String p = (data != null && data.getData() != null) ? treeToPath(data.getData()) : null;
+            if (p == null) {
+                toast(L("取不到该目录的真实路径，请手动填写",
+                        "Cannot resolve this folder - type the path manually"));
+            } else {
+                callback(pendingDirCb, jsonStr(p));
+            }
         } else if (requestCode == REQ_DIR) {
             if (data != null && data.getData() != null) {
                 String p = treeToPath(data.getData());
@@ -971,6 +988,34 @@ public class MainActivity extends Activity {
 
     /** 暴露给前端 JS 的桥。 */
     private class AppBridge {
+        /** 选一个导出目标目录, 选完回调 window[cb](绝对路径)。cb 缺省走 __expDest。 */
+        @JavascriptInterface
+        public void pickDirFor(final String cb) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    pendingDirCb = (cb == null || cb.trim().isEmpty()) ? "__expDest" : cb.trim();
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try {
+                        startActivityForResult(i, REQ_DIR_EXPORT);
+                    } catch (Exception e) {
+                        toast(L("无可用文件管理器", "No file manager available"));
+                    }
+                }
+            });
+        }
+
+        /** 让媒体库立刻索引这个文件/目录。导出到相册后不扫一下, 有的 ROM 要等重启才出现。 */
+        @JavascriptInterface
+        public void scanMedia(final String path) {
+            try {
+                if (path == null || path.trim().isEmpty()) return;
+                android.media.MediaScannerConnection.scanFile(
+                        MainActivity.this, new String[]{path.trim()}, null, null);
+            } catch (Throwable ignored) {}
+        }
         /** 内置运行时自检：跑 selfcheck.py，结果回抛 window.__selfCheckDone(text)。 */
         @JavascriptInterface
         public void selfCheckAsync() {

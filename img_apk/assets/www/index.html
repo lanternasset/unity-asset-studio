@@ -78,13 +78,21 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .lib-counts span{font-size:11px;color:var(--sub);background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 .lib-proj .p-act{display:flex;gap:8px;margin-top:10px}
 .lib-proj .p-act button{margin-top:0;flex:1;padding:10px;font-size:13px}
-.lib-cats{display:flex;gap:8px;margin:12px 0}
-.lib-cats button{flex:1;margin-top:0;padding:10px 4px;font-size:13px;background:var(--card);border:1px solid var(--line);color:var(--sub);border-radius:10px}
+.lib-cats{display:flex;gap:8px;margin:12px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.lib-cats button{flex:0 0 auto;min-width:64px;margin-top:0;padding:10px 10px;font-size:13px;background:var(--card);border:1px solid var(--line);color:var(--sub);border-radius:10px}
 .lib-cats button.on{background:var(--acc);color:#08130f;border-color:var(--acc)}
+/* 导出/选择操作条: 分类页顶部一行, 不占屏幕 */
+.lib-ops{display:flex;gap:8px;margin:0 0 6px;flex-wrap:wrap}
+.lib-ops button{margin-top:0;flex:0 0 auto;width:auto;padding:8px 12px;font-size:12px}
+.lib-ops button.on{background:var(--acc);color:#08130f;border-color:var(--acc)}
 .lib-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .lib-grid .cell{position:relative;aspect-ratio:1;background:#0d0f12;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer}
 .lib-grid .cell img{width:100%;height:100%;object-fit:contain}
 .lib-grid .cell .nm{position:absolute;left:0;right:0;bottom:0;font-size:9px;color:#fff;background:rgba(0,0,0,.55);padding:2px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-grid .cell .ck{position:absolute;top:6px;right:6px;width:19px;height:19px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:rgba(0,0,0,.42);display:none;box-sizing:border-box}
+.lib-grid.selmode .cell .ck{display:block}
+.lib-grid .cell.on .ck{background:var(--acc);border-color:var(--acc);box-shadow:0 0 0 3px rgba(0,0,0,.35) inset}
+.lib-grid .cell.on{outline:2px solid var(--acc);outline-offset:-2px}
 .lib-row{display:flex;align-items:center;gap:10px;background:#101216;border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-top:8px}
 .lib-row .ico{width:38px;height:38px;border-radius:9px;background:#0d0f12;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
 .lib-row .meta{flex:1;min-width:0}
@@ -119,6 +127,24 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 .ask-b.ghost{background:transparent;border-color:rgba(255,255,255,.10);color:#8fa2b6}
 .lib-toast{position:fixed;left:50%;bottom:34px;z-index:90;transform:translate(-50%,20px);opacity:0;transition:.18s;background:rgba(20,24,30,.96);border:1px solid rgba(255,255,255,.14);color:#e8eef6;font-size:13px;line-height:1.4;padding:10px 16px;border-radius:999px;max-width:86vw;pointer-events:none}
 .lib-toast.show{opacity:1;transform:translate(-50%,0)}
+/* 文本/网页预览: 等宽 + 可滚动, 改 js 数值就在这里看上下文 */
+.tv{position:fixed;inset:0;z-index:130;display:none;flex-direction:column;background:#0b0e12}
+.tv.show{display:flex}
+.tv-top{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);box-sizing:border-box}
+.tv-top .t{flex:1;min-width:0;font-size:13px;color:#e8eef5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tv-top button{width:auto;margin-top:0;padding:8px 12px;font-size:13px;flex:0 0 auto}
+.tv-tip{font-size:11px;color:var(--sub);padding:6px 12px;border-bottom:1px solid var(--line)}
+.tv-body{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px}
+.tv-code{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:#cfd8e3;white-space:pre-wrap;word-break:break-all}
+/* 导出面板: 底部抽屉 */
+.exp{position:fixed;inset:0;z-index:110;display:none;align-items:flex-end;background:rgba(0,0,0,.62)}
+.exp.show{display:flex}
+.exp-box{width:100%;box-sizing:border-box;background:#1b2028;border-top:1px solid rgba(255,255,255,.12);border-radius:16px 16px 0 0;padding:16px;max-height:86vh;overflow:auto}
+.exp-t{font-size:15px;font-weight:700;color:#eef3fa;margin-bottom:4px}
+.exp-s{font-size:12px;line-height:1.5;color:#9fb0c4;margin-bottom:10px;word-break:break-all}
+.exp-chips{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
+.exp-chips button{width:auto;flex:0 0 auto;margin-top:0;padding:9px 12px;font-size:12px;border-radius:999px;background:#262b33;color:#dfe7f0;border:1px solid var(--line)}
+.exp-chips button.go{flex:1;background:var(--acc);color:#08130f;border-color:var(--acc);font-weight:600}
 .mv-ops{position:absolute;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:nowrap;gap:8px;justify-content:center;padding:0 12px;z-index:3;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .mv-ops .chip{flex:0 0 auto;width:auto;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);color:#e8eef6;font-size:13px;line-height:1;padding:9px 13px;border-radius:999px;backdrop-filter:blur(8px)}
 .mv-ops .chip:active{background:rgba(255,255,255,.22)}
@@ -279,7 +305,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="ghost" onclick="nativeCheck()">检测内核</button>
     <button class="ghost" onclick="nativeBuild(this)">编译解码内核</button>
   </div>
-  <div class="tip"><b>xapk / apks / aab 直接选整包，不用先解压</b> —— 工具自己拆出 base.apk、19 个 config.*.apk 和 .obb 一起扫。已解压成目录的也能填，但没必要。流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/&lt;任务名&gt;/ 并自动登记素材库。选 xapk / apks / aab，或改名成 .zip 的同类容器，都会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。拆完没有内部包就按普通包处理，不会误伤。也可直接在路径框填解压后的 xapk 目录（里面一串 config.*.apk 那种），后端会把目录里的包一起去扫；扫描列表里这类目录会折叠成一条，别去点单个 config.zh.apk，那里面只有语言资源。</div>
+  <div class="tip"><b>xapk / apks / aab 直接选整包，不用先解压</b> —— 工具自己拆出 base.apk、19 个 config.*.apk 和 .obb 一起扫。已解压成目录的也能填，但没必要。流程：选 APK → 自动判引擎（Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / 通用；能认出 Unreal 的 pak 但本版不解包）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落到 App 专属目录（相册看不到）并自动登记素材库，要拿到相册/电脑就用素材库的「导出」。选 xapk / apks / aab，或改名成 .zip 的同类容器，都会自动拆出里面的 base.apk、split_*.apk 和 .obb 一起扫（以前分包不合并，素材全在 split 里的包等于解不出东西）。拆完没有内部包就按普通包处理，不会误伤。也可直接在路径框填解压后的 xapk 目录（里面一串 config.*.apk 那种），后端会把目录里的包一起去扫；扫描列表里这类目录会折叠成一条，别去点单个 config.zh.apk，那里面只有语言资源。</div>
 </div>
 
 <!-- ============ 导出 ============ -->
@@ -448,6 +474,7 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
 <!-- ============ 素材库 ============ -->
 <div class="card" id="cardLib" style="display:none">
   <div id="libProjView">
+    <div class="tip">产物默认落在 App 专属目录 <code>Android/data/com.unityimg.tool/files/out</code>，相册里永远看不到（MediaStore 不索引那里）。要拿到相册、微信或电脑：进项目 → 选分类 → <b>导出本类</b>，或点<b>选择</b>勾几张再<b>导出选中</b>；目标目录可以手填，也能调系统文件夹选择器。老的 <code>/storage/emulated/0/&lt;任务名&gt;</code> 项目照旧能打开。</div>
     <label>手动添加目录（公共存储绝对路径，导出/解密/视频产物会自动登记）</label>
     <input type="text" id="libPath" placeholder="例如：/storage/emulated/0/MyGame">
     <div class="row" style="gap:10px">
@@ -461,6 +488,11 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <div class="r-meta" id="libCurName"></div>
     <div class="lib-cats" id="libCats"></div>
     <input type="text" id="libQ" placeholder="搜索文件名…" oninput="libSearch()">
+    <div class="lib-ops">
+      <button class="ghost" id="libSelBtn" onclick="libToggleSel()">选择</button>
+      <button class="ghost" onclick="libExportCat()">导出本类</button>
+      <button class="ghost" id="libExpSelBtn" style="display:none" onclick="libExportSel()">导出选中 0</button>
+    </div>
     <div id="libVideoBox"></div>
     <div id="libContent"></div>
   </div>
@@ -482,6 +514,35 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
     <button class="chip" id="mvWireBtn" onclick="mvWire()">线框</button>
   </div>
   <div class="mv-tip" id="mvTip">单指旋转 · 双指拖动平移 · 双指捏合缩放 · 双击复位</div>
+</div>
+
+<!-- 素材库文本/网页预览 -->
+<div class="tv" id="tvMask">
+  <div class="tv-top">
+    <button onclick="tvClose()">关闭</button>
+    <div class="t" id="tvTitle"></div>
+    <button onclick="tvCopy()">复制</button>
+  </div>
+  <div class="tv-tip" id="tvTip"></div>
+  <div class="tv-body"><pre class="tv-code" id="tvCode"></pre></div>
+</div>
+
+<!-- 素材导出: 从 App 专属目录拷到相册/下载/自选文件夹 -->
+<div class="exp" id="expMask">
+  <div class="exp-box">
+    <div class="exp-t" id="expTitle">导出到…</div>
+    <div class="exp-s" id="expSub"></div>
+    <input type="text" id="expDest" placeholder="/storage/emulated/0/Pictures/UnityAssetStudio">
+    <div class="exp-chips">
+      <button onclick="expQuick('pic')">相册</button>
+      <button onclick="expQuick('down')">下载</button>
+      <button onclick="expPickDir()">选文件夹…</button>
+    </div>
+    <div class="exp-chips">
+      <button onclick="expClose()">取消</button>
+      <button class="go" onclick="expRun()" id="expGo">开始导出</button>
+    </div>
+  </div>
 </div>
 
 <!-- 移除确认: 三选一(只移除 / 连文件一起删 / 取消) -->
@@ -541,13 +602,13 @@ button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line
       style="display:none;position:absolute;right:14px;bottom:14px;padding:6px 12px;font-size:12px;border-radius:999px;background:#1b2028;border:1px solid #3a4450;color:#9fd9c4">跳到最新 ↓</button>
   </div>
   <div class="err" id="err"></div>
-  <div class="tip">说明：单个素材失败会自动跳过，不中断整体流程；导出输出保存在 /storage/emulated/0/&lt;任务名&gt;/ 下，分「贴图」「Sprite」「音频」子目录。音频先按原始格式落盘，FSB5 容器需另行解码。</div>
+  <div class="tip">说明：单个素材失败会自动跳过，不中断整体流程；产物落在 App 专属目录（相册看不到），自动登记素材库，分「贴图」「Sprite」「音频」「文本」「字体」「模型」「网页」等子目录；要拿到相册/电脑，在素材库里点「导出本类」或长按选「导出选中」。音频先按原始格式落盘，FSB5 容器需另行解码。</div>
 </div>
 
 <script>
 let API = 'http://127.0.0.1:8080';
 let OUT_ROOT = '/storage/emulated/0';
-var APP_VER = '1.2.0-beta.44';
+var APP_VER = '1.2.0-beta.45';
 try { if (window.AppBridge && AppBridge.versionName) APP_VER = String(AppBridge.versionName() || APP_VER); } catch (e) {}
 var EMBEDDED = false;
 try { if (window.AppBridge && AppBridge.backendEnv) EMBEDDED = String(AppBridge.backendEnv()) === 'embedded'; } catch (e) {}
@@ -1230,10 +1291,14 @@ async function loadHistory(){
 }
 
 // ===================== 素材库 =====================
+// 页签顺序与后端 LIB_CAT_KEYS 一致; other 收所有认不出的产物 ——
+// 以前这类文件在素材库里直接消失, 导出了也看不见。
 const LIB_CATS = [
   {k:'image', label:'图片'}, {k:'sprite', label:'精灵图'},
   {k:'audio', label:'音频'}, {k:'video', label:'视频'},
-  {k:'model', label:'模型'}
+  {k:'model', label:'模型'}, {k:'web', label:'网页'},
+  {k:'text', label:'文本'}, {k:'font', label:'字体'},
+  {k:'other', label:'其他'}
 ];
 let libProjects = [];
 let libCur = null;
@@ -1241,6 +1306,10 @@ let libCat = 'image';
 let libItems = [];
 let lbList = [], lbIdx = -1, lbZoom = 1;
 let audQueue = [], audIdx = -1;
+let libSelMode = false;
+let libSel = new Set();          // 选中的绝对路径
+let expJob = null;               // {kind:'dir'|'sel', dir, cat, paths}
+let tvText = '';
 
 function mediaUrl(p){ return API + '/api/file?path=' + encodeURIComponent(p); }
 function fmtTime(s){ s=Math.floor(s||0); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
@@ -1263,12 +1332,14 @@ function renderLibProjects(){
   }
   box.innerHTML = libProjects.map(p=>{
     const c = p.counts||{};
+    const chip = (k,label)=>'<span>'+label+' '+(c[k]||0)+'</span>';
     return '<div class="lib-proj">'+
       '<div class="p-name">'+esc(p.name||'未命名')+'</div>'+
       '<div class="p-path">'+esc(p.path)+'</div>'+
       '<div class="lib-counts">'+
-        '<span>图片 '+(c.image||0)+'</span><span>精灵 '+(c.sprite||0)+'</span>'+
-        '<span>音频 '+(c.audio||0)+'</span><span>视频 '+(c.video||0)+'</span>'+
+        chip('image','图片')+chip('sprite','精灵')+chip('audio','音频')+chip('video','视频')+
+        chip('model','模型')+chip('web','网页')+chip('text','文本')+chip('font','字体')+
+        chip('other','其他')+
       '</div>'+
       '<div class="p-act">'+
         '<button onclick="libEnter(\''+p.id+'\')">打开</button>'+
@@ -1347,6 +1418,7 @@ function libEnter(id){
   document.getElementById('libInsideView').style.display='block';
   document.getElementById('libCurName').textContent = libCur.name+'  ·  '+libCur.path;
   libCat = 'image';
+  libSelMode = false; libSel.clear();
   renderLibCats();
   libLoadMedia();
 }
@@ -1365,7 +1437,7 @@ function renderLibCats(){
   ).join('');
 }
 
-function libSetCat(k){ libCat=k; renderLibCats(); libLoadMedia(); }
+function libSetCat(k){ libCat=k; libSelMode=false; libSel.clear(); renderLibCats(); libLoadMedia(); }
 function libSearch(){ libLoadMedia(); }
 
 async function libLoadMedia(){
@@ -1384,12 +1456,14 @@ async function libLoadMedia(){
 function renderLibMedia(){
   const box = document.getElementById('libContent');
   document.getElementById('libVideoBox').innerHTML='';
+  libRenderOps();
   if(!libItems.length){ box.innerHTML='<div class="tip">该分类暂无文件</div>'; return; }
   if(libCat==='image' || libCat==='sprite'){
     lbList = libItems;
-    box.innerHTML = '<div class="lib-grid">'+libItems.map((it,i)=>
-      '<div class="cell" onclick="lbOpen('+i+')">'+
+    box.innerHTML = '<div class="lib-grid'+(libSelMode?' selmode':'')+'">'+libItems.map((it,i)=>
+      '<div class="cell'+(libSel.has(it.path)?' on':'')+'" data-lidx="'+i+'" onclick="libCellClick('+i+')">'+
         '<img src="'+mediaUrl(it.path)+'" loading="lazy">'+
+        '<div class="ck"></div>'+
         '<div class="nm">'+esc(it.name)+'</div>'+
       '</div>').join('')+'</div>';
   } else if(libCat==='audio'){
@@ -1399,8 +1473,8 @@ function renderLibMedia(){
       const bad = ['.fsb','.bin'].includes(ext);
       const btn = bad
         ? '<button class="ghost" disabled>不可播</button>'
-        : '<button class="ghost" onclick="audPlay('+i+')">'+(audIdx===i?'播放中':'播放')+'</button>';
-      return '<div class="lib-row">'+
+        : '<button class="ghost" onclick="event.stopPropagation();audPlay('+i+')">'+(audIdx===i?'播放中':'播放')+'</button>';
+      return '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
         '<div class="ico">🎵</div>'+
         '<div class="meta"><div class="t">'+esc(it.name)+(bad?' <span class="s">(原始包)</span>':'')+'</div><div class="s">'+fmtSize(it.size)+'</div></div>'+
         '<div class="act">'+btn+'</div>'+
@@ -1412,22 +1486,168 @@ function renderLibMedia(){
       const ext = it.name.slice(it.name.lastIndexOf('.')).toLowerCase();
       const can = ['.glb','.gltf'].includes(ext);
       const btn = can
-        ? '<button class="ghost" onclick="mvOpenMedia('+i+')">'+mvT('查看','View')+'</button>'
+        ? '<button class="ghost" onclick="event.stopPropagation();mvOpenMedia('+i+')">'+mvT('查看','View')+'</button>'
         : '<button class="ghost" disabled>'+mvT('仅文件','File only')+'</button>';
-      return '<div class="lib-row">'+
+      return '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
         '<div class="ico">🧊</div>'+
         '<div class="meta"><div class="t">'+esc(it.name)+'</div><div class="s">'+fmtSize(it.size)+(can?' · '+mvT('可 3D 预览','3D preview'):'')+'</div></div>'+
         '<div class="act">'+btn+'</div>'+
       '</div>';
     }).join('');
+  } else if(libCat==='web' || libCat==='text'){
+    // 网页/文本: 直接看正文, 改 js 里的金币/价格不用再去翻文件管理器
+    box.innerHTML = libItems.map((it,i)=>
+      '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
+        '<div class="ico">'+(libCat==='web'?'🌐':'📄')+'</div>'+
+        '<div class="meta"><div class="t">'+esc(it.rel||it.name)+'</div><div class="s">'+fmtSize(it.size)+'</div></div>'+
+        '<div class="act"><button class="ghost" onclick="event.stopPropagation();libOpenText('+i+')">'+mvT('查看','View')+'</button></div>'+
+      '</div>').join('');
+  } else if(libCat==='font'){
+    box.innerHTML = libItems.map((it,i)=>
+      '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
+        '<div class="ico">🔤</div>'+
+        '<div class="meta"><div class="t">'+esc(it.name)+'</div><div class="s">'+fmtSize(it.size)+'</div></div>'+
+        '<div class="act"><button class="ghost" disabled>'+mvT('仅文件','File only')+'</button></div>'+
+      '</div>').join('');
+  } else if(libCat==='other'){
+    box.innerHTML = libItems.map((it,i)=>
+      '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
+        '<div class="ico">📦</div>'+
+        '<div class="meta"><div class="t">'+esc(it.rel||it.name)+'</div><div class="s">'+fmtSize(it.size)+'</div></div>'+
+        '<div class="act"><button class="ghost" disabled>'+mvT('仅文件','File only')+'</button></div>'+
+      '</div>').join('');
   } else {
     box.innerHTML = libItems.map((it,i)=>
-      '<div class="lib-row">'+
+      '<div class="lib-row'+(libSel.has(it.path)?' sel':'')+'" data-lidx="'+i+'" onclick="libPick('+i+')">'+
         '<div class="ico">🎬</div>'+
         '<div class="meta"><div class="t">'+esc(it.name)+'</div><div class="s">'+fmtSize(it.size)+'</div></div>'+
-        '<div class="act"><button class="ghost" onclick="libPlayVideo('+i+')">播放</button></div>'+
+        '<div class="act"><button class="ghost" onclick="event.stopPropagation();libPlayVideo('+i+')">播放</button></div>'+
       '</div>').join('');
   }
+}
+
+// ---- 选择 / 导出 ----
+function libRenderOps(){
+  const b = document.getElementById('libSelBtn');
+  if(b) b.textContent = libSelMode ? mvT('退出选择','Done') : mvT('选择','Select');
+  const s = document.getElementById('libExpSelBtn');
+  if(s){
+    s.style.display = libSelMode ? '' : 'none';
+    s.textContent = mvT('导出选中 ','Export ')+libSel.size;
+  }
+}
+
+function libToggleSel(){
+  libSelMode = !libSelMode;
+  libSel.clear();
+  renderLibMedia();
+}
+
+function libCellClick(i){
+  if(libSelMode) libPick(i); else lbOpen(i);
+}
+
+function libPick(i){
+  if(!libSelMode) return;
+  const it = libItems[i]; if(!it) return;
+  if(libSel.has(it.path)) libSel.delete(it.path); else libSel.add(it.path);
+  const el = document.querySelector('[data-lidx="'+i+'"]');
+  if(el){ el.classList.toggle('on', libSel.has(it.path)); el.classList.toggle('sel', libSel.has(it.path)); }
+  libRenderOps();
+}
+
+function libExportCat(){
+  if(!libCur) return;
+  if(!libItems.length){ libToast(mvT('该分类没有文件','Nothing in this category')); return; }
+  expJob = {kind:'dir', dir: libCur.path, cat: libCat};
+  expOpen(mvT('导出本类 ','Export ')+libItems.length+mvT(' 个文件',' files'),
+          libCur.path + ' · ' + libCat);
+}
+
+function libExportSel(){
+  if(!libSel.size){ libToast(mvT('先点选要导出的文件','Pick files first')); return; }
+  expJob = {kind:'sel', paths: Array.from(libSel)};
+  expOpen(mvT('导出选中 ','Export ')+libSel.size+mvT(' 个文件',' files'),
+          Array.from(libSel).slice(0,3).join('\n') + (libSel.size>3?'\n…':''));
+}
+
+function expOpen(title, sub){
+  document.getElementById('expTitle').textContent = title;
+  document.getElementById('expSub').textContent = sub || '';
+  if(!document.getElementById('expDest').value){
+    document.getElementById('expDest').value = '/storage/emulated/0/Pictures/UnityAssetStudio';
+  }
+  document.getElementById('expMask').classList.add('show');
+}
+
+function expClose(){ document.getElementById('expMask').classList.remove('show'); }
+
+function expQuick(k){
+  document.getElementById('expDest').value = k==='pic'
+    ? '/storage/emulated/0/Pictures/UnityAssetStudio'
+    : '/storage/emulated/0/Download/UnityAssetStudio';
+}
+
+function expPickDir(){
+  if(window.AppBridge && AppBridge.pickDirFor){ AppBridge.pickDirFor('__expDest'); }
+  else libToast(mvT('当前壳版本不支持选文件夹，直接填路径','This build cannot pick folders - type the path'));
+}
+// Java 选目录回调
+window.__expDest = function(p){ if(p) document.getElementById('expDest').value = p; };
+
+async function expRun(){
+  if(!expJob){ return; }
+  const dest = document.getElementById('expDest').value.trim();
+  if(!dest){ libToast(mvT('请填目标目录','Destination required')); return; }
+  const go = document.getElementById('expGo');
+  go.disabled = true; go.textContent = mvT('导出中…','Exporting…');
+  const body = {dest: dest};
+  if(expJob.kind==='dir'){ body.dir = expJob.dir; body.cat = expJob.cat; }
+  else { body.paths = expJob.paths; }
+  try{
+    const r = await fetch(API+'/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j = await r.json();
+    if(!j.ok){ libToast(j.msg || mvT('导出失败','Export failed')); }
+    else{
+      libToast(mvT('已导出 ','Exported ')+j.count+mvT(' 个 · ',' · ')+fmtSize(j.bytes||0));
+      expClose();
+      // 让相册立刻看到: 新文件不触发扫描的话, 有的 ROM 要等重启才出现
+      try{ if(window.AppBridge && AppBridge.scanMedia) AppBridge.scanMedia(j.dest); }catch(e){}
+      if(expJob.kind==='sel'){ libSel.clear(); libSelMode=false; renderLibMedia(); }
+    }
+  }catch(e){ libToast(mvT('请求失败：后端未连接','Request failed: backend offline')); }
+  go.disabled = false; go.textContent = mvT('开始导出','Export');
+}
+
+// ---- 文本 / 网页预览 ----
+async function libOpenText(i){
+  const it = libItems[i]; if(!it) return;
+  tvText = '';
+  document.getElementById('tvTitle').textContent = it.rel || it.name;
+  document.getElementById('tvCode').textContent = mvT('加载中…','Loading…');
+  document.getElementById('tvTip').textContent = '';
+  document.getElementById('tvMask').classList.add('show');
+  try{
+    const r = await fetch(API+'/api/text?path='+encodeURIComponent(it.path));
+    const j = await r.json();
+    if(!j.ok){
+      document.getElementById('tvCode').textContent = j.msg || mvT('读取失败','Read failed');
+      return;
+    }
+    tvText = j.text || '';
+    document.getElementById('tvCode').textContent = tvText;
+    document.getElementById('tvTip').textContent =
+      (j.truncated ? mvT('只显示前 ','first ')+Math.round((j.max||65536)/1024)+mvT(' KB · 原文件 ',' KB · file ')+fmtSize(j.size)
+                   : fmtSize(j.size)) + (j.enc ? ' · '+j.enc : '');
+  }catch(e){
+    document.getElementById('tvCode').textContent = mvT('后端离线','Backend offline');
+  }
+}
+
+function tvClose(){ document.getElementById('tvMask').classList.remove('show'); document.getElementById('tvCode').textContent=''; tvText=''; }
+function tvCopy(){
+  if(!tvText){ return; }
+  try{ if(window.AppBridge && AppBridge.copyText) AppBridge.copyText(tvText); else libToast(mvT('已复制','Copied')); }catch(e){}
 }
 
 function libPlayVideo(i){
@@ -2318,7 +2538,7 @@ setInterval(async ()=>{
  "解码内核：未检测": "Decoder core: not checked",
  "检测内核": "Check core",
  "编译解码内核": "Build decoder core",
- "流程：选 APK → 自动判引擎（Unity / IL2CPP / RPG / 通用）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落 /storage/emulated/0/<任务名>/ 并自动登记素材库。分包安装的 xapk/apks 不合并子包。": "Flow: pick an APK → engine is auto-detected (Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic; Unreal .pak is recognised but not unpacked yet) → only the needed data is unpacked to a temp dir and fed into the normal pipeline (no full unpack, saves space) → ready-made png/jpg/webp/ogg/mp3/m4a are pulled out directly → output lands in /storage/emulated/0/<task>/ and is registered in the library. Pick an xapk / apks / aab and its internal base.apk, split_*.apk and .obb are unpacked and scanned together — before, split-only games yielded nothing.",
+ "流程：选 APK → 自动判引擎（Unity / IL2CPP / RPG / 通用）→ 只把必要数据解到临时目录走原导出管线（不整包解压，省空间）→ 包里现成的 png/jpg/webp/ogg/mp3/m4a 直接捡出 → 产物落到 App 专属目录（相册看不到）并自动登记素材库，要拿到相册/电脑用素材库的「导出」。分包安装的 xapk/apks 不合并子包。": "Flow: pick an APK → engine is auto-detected (Unity / Godot / Cocos / Ren'Py / RPG Maker / Love2D / generic; Unreal .pak is recognised but not unpacked yet) → only the needed data is unpacked to a temp dir and fed into the normal pipeline (no full unpack, saves space) → ready-made png/jpg/webp/ogg/mp3/m4a are pulled out directly → output goes into the app-private folder (invisible in the gallery) and is registered in the library; use the library's Export to get files into the gallery or a PC. Pick an xapk / apks / aab and its internal base.apk, split_*.apk and .obb are unpacked and scanned together — before, split-only games yielded nothing.",
  "任务名（本次输出文件夹名，必填）": "Task name (output folder, required)",
  "资源目录（APK 解包后的平铺目录）": "Source dir (the flattened output of an unpacked APK)",
  "音频解码为 WAV（FSB5 → WAV）": "Decode audio to WAV (needs vgmstream installed in Termux)",
@@ -2379,7 +2599,7 @@ setInterval(async ()=>{
  "清空日志": "Clear log",
  "复制日志": "Copy log",
  "跳到最新 ↓": "Jump to latest ↓",
- "说明：单个素材失败会自动跳过，不中断整体流程；导出输出保存在 /storage/emulated/0/<任务名>/ 下，分「贴图」「Sprite」「音频」子目录。音频先按原始格式落盘，FSB5 容器需另行解码。": "Note: a failed asset is skipped without stopping the run. Output goes to /storage/emulated/0/<task>/ with three subfolders — 贴图 (textures), Sprite, 音频 (audio); those folder names stay Chinese on disk. Audio is saved in its original format first, and FSB5 containers need a separate decode.",
+ "说明：单个素材失败会自动跳过，不中断整体流程；产物落在 App 专属目录（相册看不到），自动登记素材库，分「贴图」「Sprite」「音频」「文本」「字体」「模型」「网页」等子目录；要拿到相册/电脑，在素材库里点「导出本类」或长按选「导出选中」。音频先按原始格式落盘，FSB5 容器需另行解码。": "Note: a failed asset is skipped without stopping the run. Output lands in the app-private folder (invisible in the gallery) and is registered in the library, under 贴图 (textures) / Sprite / 音频 (audio) / 文本 (text) / 字体 (fonts) / 模型 (models) / 网页 (web) — those folder names stay Chinese on disk. To get files into the gallery or a PC, use Export current category / Export selected in the library. Audio is saved in its original format first, and FSB5 containers need a separate decode.",
  "加密 Key（可选，AES-128 的 16 字节）": "Encryption key (optional, AES-128, 16 bytes)",
  "32 位 hex 或 16 个字符，留空 = 包没加密": "32 hex chars or 16 characters; empty = not encrypted",
  "国内不少 Unity 手游的 AssetBundle 带 AES-128 加密。填对 key 才能解开，否则只会报「encrypted, but no key」。": "Many Chinese Unity titles ship AES-128 encrypted AssetBundles. With the right key they open; without it you only get 「encrypted, but no key」.",
@@ -2631,6 +2851,10 @@ setInterval(async ()=>{
  "音频": "Audio",
  "视频": "Video",
  "模型": "Models",
+ "网页": "Web",
+ "文本": "Text",
+ "字体": "Fonts",
+ "其他": "Other",
  "查看": "View",
  "复位": "Reset",
  "仅文件": "File only",

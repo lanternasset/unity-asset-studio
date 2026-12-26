@@ -442,6 +442,11 @@ def scan_selfcheck(path):
         "APK Sig Block 42": "回包产物必须真有 v2 签名块, 不是只跑通不验",
         "数值定位": "同名文件不许撞名 + 货币类排最前(真机日志出过 core.js 撞名)",
         "网页资源导出": "落盘必须保留 assets/ 前缀(剥掉=回包全落空) + web_dir 回写",
+        # beta.45 补: 产物搬进 App 专属目录后, 素材库是唯一入口, 导出是唯一出口。
+        "素材库全覆盖": "网页/文本/字体/认不出的产物都要能列出来(以前全被丢掉)",
+        "_lib_classify(\"\", \"a.bin\") == \"other\"": ".bin 只进 other, 不许混进音频页",
+        "素材导出": "整类/选中导出: 相对结构 + 字节一致 + 重名不覆盖 + 根目录拒收",
+        "_export_dest_ok(\"/\") is None": "根目录必须拒收(不然几十个文件糊满 /sdcard)",
     }
     missing = [k for k in must if k not in text]
     if missing:

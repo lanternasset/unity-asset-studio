@@ -122,6 +122,7 @@ PLAN = [
     ("贴图扩展直解", 0.10), ("外置流数据夹具", 0.35), ("贴图硬门槛", 0.03),
     ("兜底注入", 0.12), ("XAPK 容器展开", 0.15), ("Mod 探针", 0.30),
     ("扫描白名单", 0.08), ("多分包探针", 0.12), ("容器回包", 0.40), ("数值定位", 0.12), ("网页资源导出", 0.15),
+    ("素材库全覆盖", 0.10), ("素材导出", 0.15),
 ]
 
 _T_START = time.time()
@@ -142,6 +143,7 @@ NOKIP = {       # 关键项：这些项一旦 SKIP, 汇总时按 FAIL 计
     "贴图全链", "贴图解链", "流式贴图直解", "贴图扩展直解",
     "外置流数据夹具", "贴图硬门槛", "依赖闭包", "解码负例", "兜底注入",
     "XAPK 容器展开", "Mod 探针", "扫描白名单", "多分包探针", "容器回包", "数值定位", "网页资源导出",
+    "素材库全覆盖", "素材导出",
 }
 
 
@@ -1041,16 +1043,21 @@ if _BACKEND:
 
     if IS_FULL:
         # 9.6 素材库分类: .bin 不能再被算成音频(beta.16 的真机事故)
+        # beta.45 起认不出的文件落 other 页签(不再整类消失), 但对音频的隔离要求不变:
+        # .bin 必须是 other, 绝不能因为同名后缀挤进音频页当成"不可播"。
         try:
             assert U._lib_classify("", "a.wav") == "audio"
             assert U._lib_classify("", "a.png") == "image"
             assert U._lib_classify("", "a.glb") == "model"
-            assert U._lib_classify("", "a.bin") is None, ".bin 又被算成某一类了"
-            assert U._lib_classify("未转换/ETC2", "a.bin") is None, "未转换目录不该出现在素材库"
+            assert U._lib_classify("", "a.bin") == "other", ".bin 又被算成音频/图片了"
+            assert U._lib_classify("未转换/ETC2", "a.bin") == "other", \
+                "未转换目录不该混进贴图/音频, 归 other"
             assert U._lib_classify("音频", "a.bin") == "audio", "音频目录里的文件应跟目录走"
             assert U._lib_classify("模型", "a.obj") == "model"
             assert U._lib_classify("", "a.mp4") == "video"
-            say("PASS", "素材库规则", "8 条: 扩展名/目录优先/.bin 不进任何分类")
+            assert U._lib_classify("", "core.js") == "web", "网页资源没归到网页页签"
+            assert U._lib_classify("", "b.ttf") == "font", "字体没归类"
+            say("PASS", "素材库规则", "10 条: 扩展名/目录优先/.bin 只进 other 不进音频")
         except AssertionError as e:
             say("FAIL", "素材库规则", str(e))
         except Exception as e:
@@ -2234,6 +2241,92 @@ if _BACKEND:
         import traceback as _tb25
         say("FAIL", "网页资源导出", repr(e)[:200], etype=type(e).__name__,
             stack=_tb25.format_exc())
+
+    # ---- 9.26 素材库全覆盖: 脚本/文本/字体/认不出的都要能列出来 -------------
+    # 以前 _lib_classify 只认 image/sprite/audio/video/model, 其余一律返回 None 被
+    # 直接丢掉 —— 网页导出(js/json)、文本、字体、组件全导出成功了却在素材库里看不见。
+    try:
+        _ex26 = [
+            ("贴图", "a.png", "image"), ("Sprite", "s.png", "sprite"),
+            ("音频", "a.wav", "audio"), ("视频", "v.mp4", "video"),
+            ("模型", "m.glb", "model"), ("网页", "assets/core.js", "web"),
+            ("网页", "app.json", "web"), ("文本", "x.txt", "text"),
+            ("组件", "c.json", "text"), ("着色器", "s.shader", "text"),
+            ("字体", "f.ttf", "font"), ("随便", "noext", "other"),
+            ("", "blob.bin", "other"),
+        ]
+        _bad26 = [(d, n, exp, U._lib_classify(d, n))
+                  for d, n, exp in _ex26 if U._lib_classify(d, n) != exp]
+        assert not _bad26, "分类不对(目录,文件,期望,实际): %r" % (_bad26,)
+        # 扫描不能再丢文件: 五种以上类别都要出现在结果里
+        _d26 = os.path.join(_TMP, "lib26")
+        _files26 = {"贴图/a.png": b"png", "网页/assets/core.js": b"var gold=1;",
+                    "文本/n.txt": b"hi", "字体/f.ttf": b"ttf",
+                    "模型/m.obj": b"o m", "weird": b"\x00\x01\x02"}
+        for _rel, _dat in _files26.items():
+            _p = os.path.join(_d26, _rel)
+            os.makedirs(os.path.dirname(_p), exist_ok=True)
+            with open(_p, "wb") as _f:
+                _f.write(_dat)
+        _it26 = U._scan_project_files(_d26)
+        assert len(_it26) == len(_files26), "扫描丢文件: 期望 %d 实得 %d" % (
+            len(_files26), len(_it26))
+        _cats26 = set(i["cat"] for i in _it26)
+        assert {"image", "web", "text", "font", "model", "other"} <= _cats26, \
+            "分类没覆盖全: %r" % (sorted(_cats26),)
+        assert all(k in getattr(U, "LIB_CAT_KEYS") for k in _cats26), "出现了前端没有的类别键"
+        say("PASS", "素材库全覆盖",
+            "%d 类全覆盖(图片/精灵/音频/视频/模型/网页/文本/字体/其他) · "
+            "扫描不再丢认不出的文件 · 页签键与后端一致" % len(getattr(U, "LIB_CAT_KEYS")))
+    except AssertionError as e:
+        say("FAIL", "素材库全覆盖", str(e))
+    except Exception as e:
+        import traceback as _tb26
+        say("FAIL", "素材库全覆盖", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb26.format_exc())
+
+    # ---- 9.27 素材导出: 整类导出/选中导出都靠这条 -------------------------
+    # 产物搬进 Android/data 后相册看不见了, 导出是用户唯一能把素材拿出去的通道,
+    # 所以字节一致、相对结构保留、重名不覆盖、根目录拒收, 四条都要钉死。
+    try:
+        _src27 = os.path.join(_TMP, "exp27")
+        os.makedirs(os.path.join(_src27, "贴图", "sub"), exist_ok=True)
+        os.makedirs(os.path.join(_src27, "网页"), exist_ok=True)
+        _mk27 = {"贴图/a.png": b"A" * 100, "贴图/sub/a.png": b"B" * 50,
+                 "网页/core.js": b"var g=1;"}
+        for _rel, _dat in _mk27.items():
+            with open(os.path.join(_src27, _rel), "wb") as _f:
+                _f.write(_dat)
+        _it27 = U._scan_project_files(_src27)
+        _dest27 = os.path.join(_TMP, "exp27_out", "Pictures", "UAS")
+        _r27 = U._export_files([(i["path"], i["rel"]) for i in _it27], _dest27)
+        assert _r27.get("ok"), "导出失败: %r" % (_r27,)
+        assert _r27["count"] == len(_mk27), "导出 %d 个, 期望 %d" % (_r27["count"], len(_mk27))
+        assert _r27["bytes"] == sum(len(v) for v in _mk27.values()), \
+            "字节数对不上: %r" % (_r27["bytes"],)
+        _f27 = os.path.join(_dest27, "贴图", "a.png")
+        assert os.path.isfile(_f27) and open(_f27, "rb").read() == _mk27["贴图/a.png"], \
+            "相对结构没保留或内容不一致"
+        # 同名不同目录: 第二个必须改名落地, 不许静默覆盖第一个
+        _dup27 = os.path.join(_TMP, "exp27_dup")
+        _r2 = U._export_files([(os.path.join(_src27, "贴图", "a.png"), "a.png"),
+                               (os.path.join(_src27, "贴图", "sub", "a.png"), "a.png")],
+                              _dup27, )
+        _names27 = sorted(os.listdir(_dup27)) if os.path.isdir(_dup27) else []
+        assert _r2["count"] == 2 and len(_names27) == 2, \
+            "重名被覆盖了: %r / %r" % (_r2, _names27)
+        # 根目录必须拒收: 几十个文件直接糊在 /sdcard 上会把用户存储搞乱
+        assert U._export_dest_ok("/") is None, "根目录没拒收"
+        assert U._export_dest_ok("/storage/emulated/0") is None, "公共存储根没拒收"
+        say("PASS", "素材导出",
+            "整类/选中导出共用一条路径 · 相对结构保留、字节一致 · 重名改名不覆盖 · "
+            "根目录拒收")
+    except AssertionError as e:
+        say("FAIL", "素材导出", str(e))
+    except Exception as e:
+        import traceback as _tb27
+        say("FAIL", "素材导出", repr(e)[:200], etype=type(e).__name__,
+            stack=_tb27.format_exc())
 
     try:
         shutil.rmtree(_TMP, ignore_errors=True)

@@ -1,4 +1,4 @@
-# Unity Asset Studio 1.2.0-beta.44 源码包
+# Unity Asset Studio 1.2.0-beta.45 源码包
 
 导出时间：2026-12-23　对应 main 分支　versionCode 10200044
 
@@ -46,7 +46,7 @@ repo/
 ```bash
 cd repo/img_apk
 KS=/path/to/your.jks KS_ALIAS=uas KS_PASS=xxx KEY_PASS=xxx \
-APP_VER=1.2.0-beta.44 OUT=UnityAssetStudio-1.2.0-beta.44.apk \
+APP_VER=1.2.0-beta.45 OUT=UnityAssetStudio-1.2.0-beta.45.apk \
 ANDROID_HOME=/path/to/android-sdk bash build.sh
 ```
 
