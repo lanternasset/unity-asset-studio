@@ -1,6 +1,6 @@
 # Unity Asset Studio
 
-**一个 APK，在你手机上把 Unity / Godot / Cocos / Ren'Py / RPG Maker 游戏里的贴图、精灵、音频全部抽出来。免 root、免电脑、免 Termux。**
+**一个 APK，在你手机上把 Unity / Godot / Cocos / Ren'Py / RPG Maker 游戏里的贴图、精灵、音频全部抽出来。免 root、免电脑、免 Termux。更多功能在 beta 版，欢迎体验（可能存在问题）。**
 
 **简体中文** | [English](README.md)
 

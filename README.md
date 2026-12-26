@@ -1,6 +1,6 @@
 # Unity Asset Studio
 
-**One APK. Every texture, sprite and sound inside a Unity / Godot / Cocos / Ren'Py / RPG Maker game — pulled out on your phone. No root, no PC, no Termux.**
+**One APK. Every texture, sprite and sound inside a Unity / Godot / Cocos / Ren'Py / RPG Maker game — pulled out on your phone. No root, no PC, no Termux. More features live in the beta channel — try them out (they may break).**
 
 **English** | [简体中文](README.zh-CN.md)
 
